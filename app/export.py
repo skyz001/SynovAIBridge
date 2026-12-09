@@ -9,6 +9,9 @@ from typing import Callable
 from .store import now_iso
 
 _XML_BAD_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_EMAIL_ANY_RE = re.compile(r"\b[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+_PAREN_NAME_RE = re.compile(r"(Based on your name\s*\()([^)]+)(\))", re.I)
+_MY_NAME_RE = re.compile(r"(\b[Mm][Yy]\s+[Nn][Aa][Mm][Ee]\s+[Ii][Ss]\s+)([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2})")
 
 _PDF_REPLACEMENTS = str.maketrans({
     "→": "->",
@@ -50,9 +53,38 @@ def _pdf_safe(text: str) -> str:
     return cleaned.encode("latin-1", "replace").decode("latin-1")
 
 
-def safe_filename(sub: dict, ext: str) -> str:
-    email_user = (sub.get("sso_email") or "student").split("@")[0].lower()
-    user_slug = re.sub(r"[^a-z0-9]+", "-", email_user).strip("-") or "student"
+def redact_text(text: str, student_email: str = "") -> str:
+    """Scrub email addresses, student handle, and explicit name patterns for anonymized exports."""
+    if not text:
+        return ""
+    out = _EMAIL_ANY_RE.sub("[redacted email]", text)
+    out = _PAREN_NAME_RE.sub(r"\1[redacted name]\3", out)
+    out = _MY_NAME_RE.sub(r"\1[redacted name]", out)
+    local = (student_email or "").split("@")[0].strip()
+    if len(local) >= 3:
+        out = re.sub(rf"\b{re.escape(local)}\b", "[redacted]", out, flags=re.I)
+    return out
+
+
+def _apply_anonymization(sub: dict, turns: list[dict], anon_label: str) -> tuple[dict, list[dict]]:
+    email = sub.get("sso_email") or ""
+    clean_sub = dict(sub)
+    clean_sub["sso_email"] = anon_label
+    if clean_sub.get("rationale"):
+        clean_sub["rationale"] = redact_text(clean_sub["rationale"], email)
+    clean_turns = [
+        {"who": t.get("who", ""), "text": redact_text(t.get("text") or "", email)}
+        for t in turns
+    ]
+    return clean_sub, clean_turns
+
+
+def safe_filename(sub: dict, ext: str, *, anon_label: str = "") -> str:
+    if anon_label:
+        user_slug = re.sub(r"[^a-z0-9]+", "-", anon_label.lower()).strip("-") or "participant"
+    else:
+        email_user = (sub.get("sso_email") or "student").split("@")[0].lower()
+        user_slug = re.sub(r"[^a-z0-9]+", "-", email_user).strip("-") or "student"
     mol_slug = re.sub(r"[^a-z0-9]+", "-", (sub.get("molecule_name") or "molecule").lower()).strip("-")[:40] or "molecule"
     return f"transcript-{user_slug}-sub{sub['id']}-{mol_slug}.{ext}"
 
@@ -77,12 +109,16 @@ def metadata_rows(sub: dict, *, group: str, status_label: str, tool_label: str) 
     ]
 
 
-def build_docx(sub: dict, turns: list[dict], *, group: str, status_label: str, tool_label: str) -> bytes:
+def build_docx(sub: dict, turns: list[dict], *, group: str, status_label: str, tool_label: str,
+               anonymized: bool = False, anon_label: str = "") -> bytes:
     """Render one student's submission metadata and BoodleBox chat transcript as a Word (.docx) file."""
     from docx import Document
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
     from docx.shared import Inches, Pt, RGBColor
+
+    if anonymized:
+        sub, turns = _apply_anonymization(sub, turns, anon_label or f"Participant #{sub['id']}")
 
     doc = Document()
     for section in doc.sections:
@@ -99,7 +135,8 @@ def build_docx(sub: dict, turns: list[dict], *, group: str, status_label: str, t
     # Header
     title = doc.add_paragraph()
     title.paragraph_format.space_after = Pt(2)
-    r_kicker = title.add_run("SYNOVAIBRIDGE  //  STUDENT CHAT TRANSCRIPT\n")
+    kicker = "SYNOVAIBRIDGE  //  ANONYMIZED CHAT TRANSCRIPT\n" if anonymized else "SYNOVAIBRIDGE  //  STUDENT CHAT TRANSCRIPT\n"
+    r_kicker = title.add_run(kicker)
     r_kicker.font.size = Pt(8.5)
     r_kicker.font.bold = True
     r_kicker.font.color.rgb = RGBColor(0xC9, 0x41, 0x15)
@@ -127,7 +164,7 @@ def build_docx(sub: dict, turns: list[dict], *, group: str, status_label: str, t
         p0 = c0.paragraphs[0]
         p0.paragraph_format.space_before = Pt(3)
         p0.paragraph_format.space_after = Pt(3)
-        rk = p0.add_run(_clean_xml(k))
+        rk = p0.add_run(_clean_xml("Participant" if anonymized and k == "Student" else k))
         rk.bold = True
         rk.font.size = Pt(9)
         rk.font.color.rgb = RGBColor(0x41, 0x47, 0x43)
@@ -163,7 +200,10 @@ def build_docx(sub: dict, turns: list[dict], *, group: str, status_label: str, t
 
     note = doc.add_paragraph()
     note.paragraph_format.space_after = Pt(10)
-    rn = note.add_run("Written by the BoodleBox bot from its memory of the conversation; may be condensed on long sessions.")
+    note_txt = "Written by the BoodleBox bot from its memory of the conversation; may be condensed on long sessions."
+    if anonymized:
+        note_txt += " Anonymized export: student email and detected identity patterns were redacted."
+    rn = note.add_run(note_txt)
     rn.italic = True
     rn.font.size = Pt(8.5)
     rn.font.color.rgb = RGBColor(0x55, 0x5D, 0x57)
@@ -187,9 +227,13 @@ def build_docx(sub: dict, turns: list[dict], *, group: str, status_label: str, t
     return buf.getvalue()
 
 
-def build_pdf(sub: dict, turns: list[dict], *, group: str, status_label: str, tool_label: str) -> bytes:
+def build_pdf(sub: dict, turns: list[dict], *, group: str, status_label: str, tool_label: str,
+              anonymized: bool = False, anon_label: str = "") -> bytes:
     """Render one student's submission metadata and BoodleBox chat transcript as a PDF file."""
     from fpdf import FPDF
+
+    if anonymized:
+        sub, turns = _apply_anonymization(sub, turns, anon_label or f"Participant #{sub['id']}")
 
     sub_id = sub["id"]
     exported = now_iso()[:10]
@@ -199,7 +243,8 @@ def build_pdf(sub: dict, turns: list[dict], *, group: str, status_label: str, to
             self.set_y(-14)
             self.set_font("Helvetica", "", 8)
             self.set_text_color(95, 102, 97)
-            self.cell(0, 6, f"SynovAIBridge  |  Submission #{sub_id}  |  Exported {exported} UTC  |  Page {self.page_no()}/{{nb}}", align="C")
+            tag = "Anonymized" if anonymized else f"Submission #{sub_id}"
+            self.cell(0, 6, f"SynovAIBridge  |  {tag}  |  Exported {exported} UTC  |  Page {self.page_no()}/{{nb}}", align="C")
 
     pdf = _TranscriptPDF(orientation="P", unit="mm", format="Letter")
     pdf.alias_nb_pages()
@@ -211,7 +256,8 @@ def build_pdf(sub: dict, turns: list[dict], *, group: str, status_label: str, to
     # Header block
     pdf.set_font("Helvetica", "B", 8)
     pdf.set_text_color(201, 65, 21)
-    pdf.cell(0, 5, "SYNOVAIBRIDGE  //  STUDENT CHAT TRANSCRIPT", new_x="LMARGIN", new_y="NEXT")
+    kicker = "SYNOVAIBRIDGE  //  ANONYMIZED CHAT TRANSCRIPT" if anonymized else "SYNOVAIBRIDGE  //  STUDENT CHAT TRANSCRIPT"
+    pdf.cell(0, 5, kicker, new_x="LMARGIN", new_y="NEXT")
 
     pdf.set_font("Helvetica", "B", 16)
     pdf.set_text_color(17, 19, 18)
@@ -238,7 +284,8 @@ def build_pdf(sub: dict, turns: list[dict], *, group: str, status_label: str, to
         pdf.set_font("Helvetica", "B", 8.5)
         pdf.set_text_color(85, 93, 87)
         pdf.set_xy(pdf.l_margin, y0)
-        pdf.cell(key_w, 5.5, _pdf_safe(k.upper()))
+        label_k = "PARTICIPANT" if anonymized and k == "Student" else k.upper()
+        pdf.cell(key_w, 5.5, _pdf_safe(label_k))
 
         pdf.set_font("Courier" if k in ("SMILES", "InChIKey") else "Helvetica", "", 8.5 if k in ("SMILES", "InChIKey") else 9)
         pdf.set_text_color(17, 19, 18)
@@ -265,7 +312,10 @@ def build_pdf(sub: dict, turns: list[dict], *, group: str, status_label: str, to
     pdf.cell(0, 6, f"CONVERSATION TRANSCRIPT ({len(turns)} TURN{'S' if len(turns) != 1 else ''})", new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("Helvetica", "I", 8)
     pdf.set_text_color(95, 102, 97)
-    pdf.multi_cell(usable_w, 4.5, "Written by the BoodleBox bot from its memory of the conversation; may be condensed on long sessions.")
+    note_txt = "Written by the BoodleBox bot from its memory of the conversation; may be condensed on long sessions."
+    if anonymized:
+        note_txt += " Anonymized export: student email and detected identity patterns were redacted."
+    pdf.multi_cell(usable_w, 4.5, note_txt)
     pdf.ln(3)
 
     for turn in turns:
@@ -288,14 +338,23 @@ def build_pdf(sub: dict, turns: list[dict], *, group: str, status_label: str, to
 
 
 def build_zip(subs: list[dict], *, fmt: str, turns_fn: Callable[[str], list[dict]],
-              group_fn: Callable[[dict], str], labels: dict[str, str], tool_labels: dict[str, str]) -> bytes:
+              group_fn: Callable[[dict], str], labels: dict[str, str], tool_labels: dict[str, str],
+              anonymized: bool = False) -> bytes:
     """Bundle individual student transcript files (.docx or .pdf) into a single ZIP archive."""
     builder = build_docx if fmt == "docx" else build_pdf
     buf = io.BytesIO()
     used: set[str] = set()
+    # Consistent anonymized label per unique student email within the archive.
+    participant_map: dict[str, str] = {}
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for sub in subs:
-            name = safe_filename(sub, fmt)
+            anon_label = ""
+            if anonymized:
+                key = (sub.get("sso_email") or "").lower()
+                if key not in participant_map:
+                    participant_map[key] = f"Participant {len(participant_map) + 1:02d}"
+                anon_label = participant_map[key]
+            name = safe_filename(sub, fmt, anon_label=anon_label)
             if name in used:
                 stem, dot, ext = name.rpartition(".")
                 n = 2
@@ -310,6 +369,8 @@ def build_zip(subs: list[dict], *, fmt: str, turns_fn: Callable[[str], list[dict
                 group=group_fn(sub),
                 status_label=labels.get(sub.get("status") or "", sub.get("status") or ""),
                 tool_label=tool_labels.get(tool, tool),
+                anonymized=anonymized,
+                anon_label=anon_label,
             )
             zf.writestr(name, data)
     return buf.getvalue()

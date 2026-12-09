@@ -683,7 +683,7 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
 
     # ------------------------------------------------------------ transcript exports
     @app.get("/admin/transcripts", response_class=HTMLResponse)
-    async def transcripts_page(request: Request, q: str = "", group: str = "", hide_test: str = ""):
+    async def transcripts_page(request: Request, q: str = "", group: str = "", hide_test: str = "", anon: str = ""):
         require_admin(request)
         subs = filtered("", group, q, "", "", hide_test)
         rows = [{"sub": s, "turns": len(transcript_turns(s.get("transcript") or ""))} for s in subs]
@@ -691,13 +691,13 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         sep = "&" if qs else ""
         return render(
             request, "admin/transcripts.html", rows=rows, groups=store.groups(),
-            f=dict(q=q, group=group, hide_test=hide_test), group_of=group_of,
+            f=dict(q=q, group=group, hide_test=hide_test, anon=anon), group_of=group_of,
             zip_docx_url=f"/admin/transcripts.zip?fmt=docx{sep}{qs}",
             zip_pdf_url=f"/admin/transcripts.zip?fmt=pdf{sep}{qs}",
         )
 
     @app.get("/admin/submissions/{sub_id}/transcript.{fmt}")
-    async def export_transcript(request: Request, sub_id: int, fmt: str):
+    async def export_transcript(request: Request, sub_id: int, fmt: str, anon: str = ""):
         actor = require_admin(request)
         fmt = fmt.lower()
         if fmt not in ("docx", "pdf"):
@@ -705,10 +705,14 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         sub = get_sub(sub_id)
         turns = transcript_turns(sub.get("transcript") or "")
         tool = sub.get("run_tool") or "predict_route"
+        anonymized = anon == "1"
+        anon_label = f"Participant #{sub_id}" if anonymized else ""
         kwargs = dict(
             group=group_of(sub),
             status_label=status_labels.get(sub["status"], sub["status"]),
             tool_label=TOOL_LABELS.get(tool, tool),
+            anonymized=anonymized,
+            anon_label=anon_label,
         )
         if fmt == "docx":
             data = export.build_docx(sub, turns, **kwargs)
@@ -716,26 +720,30 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         else:
             data = export.build_pdf(sub, turns, **kwargs)
             media = "application/pdf"
-        store.audit(actor, f"export_transcript_{fmt}", export.safe_filename(sub, fmt), sub_id)
+        fname = export.safe_filename(sub, fmt, anon_label=anon_label)
+        store.audit(actor, f"export_transcript_{fmt}", fname + (" (anonymized)" if anonymized else ""), sub_id)
         return Response(data, media_type=media, headers={
-            "Content-Disposition": f'attachment; filename="{export.safe_filename(sub, fmt)}"',
+            "Content-Disposition": f'attachment; filename="{fname}"',
             "Cache-Control": "no-store",
         })
 
     @app.get("/admin/transcripts.zip")
     async def export_transcripts_zip(request: Request, fmt: str = "docx", q: str = "",
-                                     group: str = "", hide_test: str = ""):
+                                     group: str = "", hide_test: str = "", anon: str = ""):
         actor = require_admin(request)
         fmt = fmt.lower()
         if fmt not in ("docx", "pdf"):
             raise HTTPException(400, "Format must be docx or pdf")
+        anonymized = anon == "1"
         subs = filtered("", group, q, "", "", hide_test)
         data = export.build_zip(
             subs, fmt=fmt, turns_fn=transcript_turns, group_fn=group_of,
-            labels=status_labels, tool_labels=TOOL_LABELS,
+            labels=status_labels, tool_labels=TOOL_LABELS, anonymized=anonymized,
         )
-        store.audit(actor, f"export_transcripts_zip_{fmt}", f"{len(subs)} transcript(s)")
-        name = f"synovaibridge-transcripts-{fmt}-{now_iso()[:10]}.zip"
+        store.audit(actor, f"export_transcripts_zip_{fmt}",
+                    f"{len(subs)} transcript(s)" + (" (anonymized)" if anonymized else ""))
+        tag = "-anonymized" if anonymized else ""
+        name = f"synovaibridge-transcripts-{fmt}{tag}-{now_iso()[:10]}.zip"
         return Response(data, media_type="application/zip", headers={
             "Content-Disposition": f'attachment; filename="{name}"',
             "Cache-Control": "no-store",

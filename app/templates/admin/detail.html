@@ -124,10 +124,19 @@
         <h2>Transcript</h2>
         <div class="inline">
           <span class="mono small muted">{{ turns|length }} TURN{{ '' if turns|length == 1 else 'S' }}</span>
-          <a class="btn-sm" href="/admin/submissions/{{ sub.id }}/transcript.docx">Word (.docx)</a>
-          <a class="btn-sm" href="/admin/submissions/{{ sub.id }}/transcript.pdf">PDF (.pdf)</a>
+          <label class="check-row small"><input type="checkbox" id="detail-anon" onchange="syncDetailAnon()"> Anonymize</label>
+          <a class="btn-sm js-detail-exp" data-base="/admin/submissions/{{ sub.id }}/transcript.docx" href="/admin/submissions/{{ sub.id }}/transcript.docx">Word (.docx)</a>
+          <a class="btn-sm js-detail-exp" data-base="/admin/submissions/{{ sub.id }}/transcript.pdf" href="/admin/submissions/{{ sub.id }}/transcript.pdf">PDF (.pdf)</a>
         </div>
       </div>
+      <script>
+      function syncDetailAnon(){
+        var on = document.getElementById("detail-anon").checked;
+        document.querySelectorAll(".js-detail-exp").forEach(function(a){
+          a.href = on ? (a.dataset.base + "?anon=1") : a.dataset.base;
+        });
+      }
+      </script>
       <p class="muted small">Written by the BoodleBox bot from its memory of the conversation; may be condensed on long sessions.</p>
       <div class="transcript-ledger">
         {% for t in turns %}<div class="turn {{ t.who }}"><span class="who">{{ t.who or 'NOTE' }}</span><div>{{ t.text }}</div></div>{% endfor %}

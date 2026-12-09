@@ -9,8 +9,8 @@
   </div>
   {% if rows %}
   <div class="inline">
-    <a class="btn" href="{{ zip_docx_url }}">All Word (.zip)</a>
-    <a class="btn secondary" href="{{ zip_pdf_url }}">All PDF (.zip)</a>
+    <a class="btn js-export-link" data-base="/admin/transcripts.zip?fmt=docx{% if f.q %}&q={{ f.q | urlencode }}{% endif %}{% if f.group %}&group={{ f.group | urlencode }}{% endif %}{% if f.hide_test == '1' %}&hide_test=1{% endif %}" href="{{ zip_docx_url }}">All Word (.zip)</a>
+    <a class="btn secondary js-export-link" data-base="/admin/transcripts.zip?fmt=pdf{% if f.q %}&q={{ f.q | urlencode }}{% endif %}{% if f.group %}&group={{ f.group | urlencode }}{% endif %}{% if f.hide_test == '1' %}&hide_test=1{% endif %}" href="{{ zip_pdf_url }}">All PDF (.zip)</a>
   </div>
   {% endif %}
 </div>
@@ -27,14 +27,21 @@
         {% for g in groups %}<option {% if f.group == g %}selected{% endif %}>{{ g }}</option>{% endfor %}</select>
     </div>
     <label class="check-row"><input type="checkbox" name="hide_test" value="1" {% if f.hide_test == '1' %}checked{% endif %}> Hide test runs</label>
+    <label class="check-row"><input type="checkbox" id="anon-toggle" name="anon" value="1" {% if f.anon == '1' %}checked{% endif %} onchange="syncAnonLinks()"> <strong>Anonymize exports</strong> <span class="muted small">(conference / pilot)</span></label>
     <button>Filter</button>
     <a class="btn secondary" href="/admin/transcripts">Clear</a>
   </form>
+  <p id="anon-note" class="muted small mt-3"{% if f.anon != '1' %} hidden{% endif %}>
+    <strong>Anonymized mode active:</strong> exported filenames and documents replace student emails with <code>Participant #</code> labels and scrub detected emails/names from the chat text. Please skim exported files before presenting in case a student typed their name informally in chat.
+  </p>
 </section>
 
 <section class="panel panel-flush">
   <div class="panel-bar">
-    <span class="mono small"><strong>{{ rows|length }}</strong> TRANSCRIPT{{ '' if rows|length == 1 else 'S' }}</span>
+    <div class="inline">
+      <span class="mono small"><strong>{{ rows|length }}</strong> TRANSCRIPT{{ '' if rows|length == 1 else 'S' }}</span>
+      <span id="anon-badge" class="pill done"{% if f.anon != '1' %} hidden{% endif %}>ANONYMIZED EXPORT ON</span>
+    </div>
     <span class="muted small">Each file includes submission metadata, SMILES/InChIKey, rationale, and full BoodleBox chat log.</span>
   </div>
   <div class="scroll">
@@ -54,8 +61,8 @@
         <td class="num">{{ item.turns }}</td>
         <td class="mono small muted">{{ (s.submitted_at or s.created_at)[:10] }}</td>
         <td class="inline">
-          <a class="btn-sm" href="/admin/submissions/{{ s.id }}/transcript.docx">Word (.docx)</a>
-          <a class="btn-sm" href="/admin/submissions/{{ s.id }}/transcript.pdf">PDF (.pdf)</a>
+          <a class="btn-sm js-export-link" data-base="/admin/submissions/{{ s.id }}/transcript.docx" href="/admin/submissions/{{ s.id }}/transcript.docx{% if f.anon == '1' %}?anon=1{% endif %}">Word (.docx)</a>
+          <a class="btn-sm js-export-link" data-base="/admin/submissions/{{ s.id }}/transcript.pdf" href="/admin/submissions/{{ s.id }}/transcript.pdf{% if f.anon == '1' %}?anon=1{% endif %}">PDF (.pdf)</a>
         </td>
       </tr>
       {% else %}
@@ -65,4 +72,17 @@
     </table>
   </div>
 </section>
+
+<script>
+function syncAnonLinks(){
+  var on = document.getElementById("anon-toggle").checked;
+  document.getElementById("anon-note").hidden = !on;
+  document.getElementById("anon-badge").hidden = !on;
+  document.querySelectorAll(".js-export-link").forEach(function(a){
+    var base = a.dataset.base;
+    var sep = base.indexOf("?") >= 0 ? "&" : "?";
+    a.href = on ? (base + sep + "anon=1") : base;
+  });
+}
+</script>
 {% endblock %}

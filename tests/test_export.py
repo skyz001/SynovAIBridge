@@ -10,7 +10,32 @@ from tests.test_flow import env, login  # noqa: F401
 def test_safe_filename_and_unicode_sanitization():
     sub = {"id": 12, "sso_email": "DoeJ@huntington.edu", "molecule_name": "1-(2,4,6-trimethylphenyl) methanol"}
     assert export.safe_filename(sub, "docx") == "transcript-doej-sub12-1-2-4-6-trimethylphenyl-methanol.docx"
+    assert export.safe_filename(sub, "pdf", anon_label="Participant 01") == "transcript-participant-01-sub12-1-2-4-6-trimethylphenyl-methanol.pdf"
     assert export._pdf_safe("SnCl₂ in HCl → amine — ±5%") == "SnCl2 in HCl -> amine -- +/-5%"
+    redacted = export.redact_text(
+        "Based on your name (Jane Doe), it should be: doej@huntington.edu. Hi doej, my name is Jane Doe.",
+        "doej@huntington.edu",
+    )
+    assert "Jane Doe" not in redacted and "doej" not in redacted.lower()
+    assert "[redacted email]" in redacted and "[redacted name]" in redacted
+
+
+def test_anonymized_exports_strip_student_identity(env):
+    c, app, *_ = env
+    csrf = login(c)
+    sid = submit(c, csrf, transcript="STUDENT: My name is Jane Doe, email jdoe@huntington.edu\nBOT: Based on your name (Jane Doe), confirmed jdoe@huntington.edu.")
+    login(c, PROF)
+
+    r_docx = c.get(f"/admin/submissions/{sid}/transcript.docx?anon=1")
+    assert r_docx.status_code == 200 and "jdoe" not in r_docx.headers["content-disposition"].lower()
+    with zipfile.ZipFile(io.BytesIO(r_docx.content)) as zf:
+        xml = zf.read("word/document.xml").decode("utf-8")
+        assert "jdoe" not in xml.lower() and "Jane Doe" not in xml and "ANONYMIZED" in xml
+
+    r_zip = c.get("/admin/transcripts.zip?fmt=docx&anon=1")
+    assert r_zip.status_code == 200 and "anonymized" in r_zip.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(r_zip.content)) as zf:
+        assert all("jdoe" not in n.lower() and "participant-01" in n for n in zf.namelist())
 
 
 def test_export_individual_docx_pdf_and_zip(env):
