@@ -1,0 +1,68 @@
+{% extends "admin/_base.html" %}
+{% set page = 'transcripts' %}
+{% block title %}Transcripts · SynovAIBridge{% endblock %}
+{% block admin_body %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow"><span class="eyebrow-num">05</span> CHAT LOG ARCHIVE</p>
+    <h1>Student transcripts</h1>
+  </div>
+  {% if rows %}
+  <div class="inline">
+    <a class="btn" href="{{ zip_docx_url }}">All Word (.zip)</a>
+    <a class="btn secondary" href="{{ zip_pdf_url }}">All PDF (.zip)</a>
+  </div>
+  {% endif %}
+</div>
+
+<section class="panel">
+  <form method="get" action="/admin/transcripts" class="filters">
+    <div>
+      <label class="field-label" for="tr-q">Search</label>
+      <input id="tr-q" type="search" name="q" value="{{ f.q }}" placeholder="email, molecule, #id">
+    </div>
+    <div>
+      <label class="field-label" for="tr-group">Group</label>
+      <select id="tr-group" name="group"><option value="">All groups</option>
+        {% for g in groups %}<option {% if f.group == g %}selected{% endif %}>{{ g }}</option>{% endfor %}</select>
+    </div>
+    <label class="check-row"><input type="checkbox" name="hide_test" value="1" {% if f.hide_test == '1' %}checked{% endif %}> Hide test runs</label>
+    <button>Filter</button>
+    <a class="btn secondary" href="/admin/transcripts">Clear</a>
+  </form>
+</section>
+
+<section class="panel panel-flush">
+  <div class="panel-bar">
+    <span class="mono small"><strong>{{ rows|length }}</strong> TRANSCRIPT{{ '' if rows|length == 1 else 'S' }}</span>
+    <span class="muted small">Each file includes submission metadata, SMILES/InChIKey, rationale, and full BoodleBox chat log.</span>
+  </div>
+  <div class="scroll">
+    <table class="list">
+      <thead>
+        <tr><th>#</th><th>Student</th><th>Group</th><th>Molecule</th><th>Status</th><th>Turns</th><th>Date</th><th>Export</th></tr>
+      </thead>
+      <tbody>
+      {% for item in rows %}
+      {% set s = item.sub %}
+      <tr>
+        <td class="num"><a href="/admin/submissions/{{ s.id }}">{{ s.id }}</a></td>
+        <td><a href="/admin/submissions?student={{ s.sso_email | urlencode }}">{{ s.sso_email }}</a></td>
+        <td>{{ group_of(s) }}</td>
+        <td><a href="/admin/submissions/{{ s.id }}">{{ s.molecule_name }}</a>{% if mode == 'live' and (s.run_mode or 'mock') == 'mock' %} <span class="pill" title="Made in test mode">test</span>{% endif %}</td>
+        <td><span class="pill {{ s.status }}">{{ labels[s.status] }}</span></td>
+        <td class="num">{{ item.turns }}</td>
+        <td class="mono small muted">{{ (s.submitted_at or s.created_at)[:10] }}</td>
+        <td class="inline">
+          <a class="btn-sm" href="/admin/submissions/{{ s.id }}/transcript.docx">Word (.docx)</a>
+          <a class="btn-sm" href="/admin/submissions/{{ s.id }}/transcript.pdf">PDF (.pdf)</a>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="8" class="muted">No student transcripts match.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

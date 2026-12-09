@@ -122,7 +122,11 @@
     <section class="panel">
       <div class="panel-head">
         <h2>Transcript</h2>
-        <span class="mono small muted">{{ turns|length }} TURN{{ '' if turns|length == 1 else 'S' }}</span>
+        <div class="inline">
+          <span class="mono small muted">{{ turns|length }} TURN{{ '' if turns|length == 1 else 'S' }}</span>
+          <a class="btn-sm" href="/admin/submissions/{{ sub.id }}/transcript.docx">Word (.docx)</a>
+          <a class="btn-sm" href="/admin/submissions/{{ sub.id }}/transcript.pdf">PDF (.pdf)</a>
+        </div>
       </div>
       <p class="muted small">Written by the BoodleBox bot from its memory of the conversation; may be condensed on long sessions.</p>
       <div class="transcript-ledger">

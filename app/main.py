@@ -353,7 +353,7 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
         return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "private, max-age=86400"})
 
     admin.add_routes(app, store=store, bridge=bridge, settings=settings, render=render, svg=_svg,
-                     poller_status=poller_status)
+                     poller_status=poller_status, labels=STATUS_LABELS)
 
     # ------------------------------------------------------------ test-mode helpers (gone in publish mode)
     def require_test_mode(request: Request) -> None:

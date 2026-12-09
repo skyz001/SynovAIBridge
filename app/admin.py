@@ -18,7 +18,7 @@ from typing import Callable
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from . import auth, explain, poller
+from . import auth, explain, export, poller
 from .parse import EMAIL_RE, email_matches_domains, format_domains
 from .store import STATUS_GROUPS, Store, now_iso
 from .mode import MODE_LABELS, Bridge
@@ -79,7 +79,8 @@ KEY_BAD_CODES = {"key_inactive", "addon_inactive", "class_key_scope", "http_401"
 
 
 def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: Callable,
-               svg: Callable, poller_status=None) -> None:
+               svg: Callable, poller_status=None, labels: dict | None = None) -> None:
+    status_labels = labels or {}
 
     def require_admin(request: Request) -> str:
         email = auth.require_email(request)
@@ -679,6 +680,66 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
             store.audit(actor, "revoke_code", email)
             return go(request, "/admin/codes", f"Revoked access code for {email}.")
         return go(request, "/admin/codes", "No code found for that email.")
+
+    # ------------------------------------------------------------ transcript exports
+    @app.get("/admin/transcripts", response_class=HTMLResponse)
+    async def transcripts_page(request: Request, q: str = "", group: str = "", hide_test: str = ""):
+        require_admin(request)
+        subs = filtered("", group, q, "", "", hide_test)
+        rows = [{"sub": s, "turns": len(transcript_turns(s.get("transcript") or ""))} for s in subs]
+        qs = str(request.url.query)
+        sep = "&" if qs else ""
+        return render(
+            request, "admin/transcripts.html", rows=rows, groups=store.groups(),
+            f=dict(q=q, group=group, hide_test=hide_test), group_of=group_of,
+            zip_docx_url=f"/admin/transcripts.zip?fmt=docx{sep}{qs}",
+            zip_pdf_url=f"/admin/transcripts.zip?fmt=pdf{sep}{qs}",
+        )
+
+    @app.get("/admin/submissions/{sub_id}/transcript.{fmt}")
+    async def export_transcript(request: Request, sub_id: int, fmt: str):
+        actor = require_admin(request)
+        fmt = fmt.lower()
+        if fmt not in ("docx", "pdf"):
+            raise HTTPException(404, "Unsupported format")
+        sub = get_sub(sub_id)
+        turns = transcript_turns(sub.get("transcript") or "")
+        tool = sub.get("run_tool") or "predict_route"
+        kwargs = dict(
+            group=group_of(sub),
+            status_label=status_labels.get(sub["status"], sub["status"]),
+            tool_label=TOOL_LABELS.get(tool, tool),
+        )
+        if fmt == "docx":
+            data = export.build_docx(sub, turns, **kwargs)
+            media = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        else:
+            data = export.build_pdf(sub, turns, **kwargs)
+            media = "application/pdf"
+        store.audit(actor, f"export_transcript_{fmt}", export.safe_filename(sub, fmt), sub_id)
+        return Response(data, media_type=media, headers={
+            "Content-Disposition": f'attachment; filename="{export.safe_filename(sub, fmt)}"',
+            "Cache-Control": "no-store",
+        })
+
+    @app.get("/admin/transcripts.zip")
+    async def export_transcripts_zip(request: Request, fmt: str = "docx", q: str = "",
+                                     group: str = "", hide_test: str = ""):
+        actor = require_admin(request)
+        fmt = fmt.lower()
+        if fmt not in ("docx", "pdf"):
+            raise HTTPException(400, "Format must be docx or pdf")
+        subs = filtered("", group, q, "", "", hide_test)
+        data = export.build_zip(
+            subs, fmt=fmt, turns_fn=transcript_turns, group_fn=group_of,
+            labels=status_labels, tool_labels=TOOL_LABELS,
+        )
+        store.audit(actor, f"export_transcripts_zip_{fmt}", f"{len(subs)} transcript(s)")
+        name = f"synovaibridge-transcripts-{fmt}-{now_iso()[:10]}.zip"
+        return Response(data, media_type="application/zip", headers={
+            "Content-Disposition": f'attachment; filename="{name}"',
+            "Cache-Control": "no-store",
+        })
 
     @app.get("/admin/audit", response_class=HTMLResponse)
     async def audit_page(request: Request):
