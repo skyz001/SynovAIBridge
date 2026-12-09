@@ -9,10 +9,10 @@
 {% macro route_body(r) %}
   <div class="route-meta">
     <span>{{ r.steps | length }} step{{ '' if r.steps | length == 1 else 's' }}</span>
-    {% if r.overall_yield is not none %}<span title="All step yields multiplied together">About {{ num(r.overall_yield) }}% overall yield</span>{% endif %}
+    {% if r.overall_yield is not none %}<span title="All step yields multiplied together">~{{ num(r.overall_yield) }}% overall yield</span>{% endif %}
     {% if r.average_confidence is not none %}<span title="SynovAI's average confidence in the steps, 0 to 10">Confidence {{ num(r.average_confidence, 1) }}/10</span>{% endif %}
     {% if r.average_scalability is not none %}<span title="How well the steps scale up, 0 to 10">Scalability {{ num(r.average_scalability, 1) }}/10</span>{% endif %}
-    {% if r.no_reference_count %}<span>{{ r.no_reference_count }} step{{ '' if r.no_reference_count == 1 else 's' }} without a literature precedent</span>{% endif %}
+    {% if r.no_reference_count %}<span>{{ r.no_reference_count }} step{{ '' if r.no_reference_count == 1 else 's' }} without precedent</span>{% endif %}
   </div>
   {% if r.starting_materials %}
   <h4>Starting materials</h4>
@@ -20,7 +20,7 @@
   {% endif %}
   {% for st in r.steps %}
   <div class="rstep{% if st.flags %} flagged{% endif %}">
-    <h4>Step {{ st.number }}: {{ st.reaction }}{% if st.is_final %} <span class="muted">(gives the target)</span>{% endif %}</h4>
+    <h4>Step {{ st.number }}: {{ st.reaction }}{% if st.is_final %} <span class="muted small">(gives target)</span>{% endif %}</h4>
     <div class="molrow">
       {% for rc in st.reactants %}{% if not loop.first %}<span class="plus">+</span>{% endif %}{{ mol(rc.smiles, ('from step ' ~ rc.from_step) if rc.from_step else (rc.smiles | chemname or 'starting material')) }}{% endfor %}
       <span class="arrow">→</span>{{ mol(st.product, 'target' if st.is_final else 'product of step ' ~ st.number) }}
@@ -28,31 +28,37 @@
     <table class="rtable">
       <tr><th>Reagents</th><td>{% for c in st.reagents %}{{ chem(c) }}{% if not loop.last %}, {% endif %}{% else %}<span class="muted">none listed</span>{% endfor %}</td></tr>
       <tr><th>Solvents</th><td>{% for c in st.solvents %}{{ chem(c) }}{% if not loop.last %}, {% endif %}{% else %}<span class="muted">none listed</span>{% endfor %}</td></tr>
-      <tr><th>Expected yield</th><td>{% if st.est_yield is not none %}{{ num(st.est_yield) }}%{% if st.std_yield is not none %} ± {{ num(st.std_yield) }}%{% endif %}{% else %}<span class="muted">not given</span>{% endif %}</td></tr>
-      <tr><th>Confidence / scalability</th><td>{{ num(st.confidence, 1) }}/10 · {{ num(st.scalability, 1) }}/10</td></tr>
+      <tr><th>Expected yield</th><td class="num">{% if st.est_yield is not none %}{{ num(st.est_yield) }}%{% if st.std_yield is not none %} ± {{ num(st.std_yield) }}%{% endif %}{% else %}<span class="muted">not given</span>{% endif %}</td></tr>
+      <tr><th>Confidence / scalability</th><td class="num">{{ num(st.confidence, 1) }}/10 · {{ num(st.scalability, 1) }}/10</td></tr>
       {% if not st.has_reference %}<tr><th>Precedent</th><td class="muted">SynovAI gave no literature data for this step.</td></tr>{% endif %}
     </table>
     {% for f in st.flags %}
-    <div class="msg warn rflag"><strong>⚠ {{ f.title }}.</strong> {{ f.detail }} <em>Dr. Baker will review this step.</em></div>
+    <div class="msg warn rflag"><strong>HAZARD // {{ f.title }}.</strong> {{ f.detail }} <em>Dr. Baker will review this step.</em></div>
     {% endfor %}
   </div>
   {% endfor %}
 {% endmacro %}
 
 {% if routes and routes.routes %}
-<div class="card routes">
-  <h2>Routes from SynovAI</h2>
-  <p class="muted">SynovAI found {{ routes.total }} route{{ '' if routes.total == 1 else 's' }}. Its top pick is shown first{% if routes.total > 1 %}; open the others below to compare{% endif %}. Hover a reagent to see its SMILES. Route numbers match SynovAI's own list.</p>
+<section class="panel routes">
+  <div class="panel-head">
+    <h2>Routes from SynovAI</h2>
+    <span class="mono small muted">{{ routes.total }} ROUTE{{ '' if routes.total == 1 else 'S' }}</span>
+  </div>
+  <p class="muted small">Top pick shown first{% if routes.total > 1 %}; expand additional routes below to compare{% endif %}. Hover a reagent for SMILES. Route numbers match SynovAI.</p>
   {% if routes.flagged_routes %}
-  <div class="msg warn">{{ routes.flagged_routes }} of {{ routes.total }} route{{ '' if routes.total == 1 else 's' }} include a step that our lab rules don't allow as written (marked ⚠ below). They are shown anyway; Dr. Baker will review them and can suggest a safer alternative.</div>
+  <div class="msg warn">{{ routes.flagged_routes }} of {{ routes.total }} route{{ '' if routes.total == 1 else 's' }} include a step flagged against teaching-lab rules. They remain visible for review so Dr. Baker can suggest a safer alternative.</div>
   {% endif %}
   {% for r in routes.routes %}
   <details class="route" {% if loop.first %}open{% endif %}>
-    <summary><strong>Route {{ r.number }}</strong>{% if r.is_best %} <span class="pill done">SynovAI's top pick</span>{% endif %}
-      <span class="muted">{{ r.steps | map(attribute='reaction') | join(' → ') }}</span>
-      {% if r.flags %} <span class="pill queued">⚠ step{{ '' if r.flagged_steps | length == 1 else 's' }} {{ r.flagged_steps | join(', ') }} flagged</span>{% endif %}</summary>
+    <summary>
+      <span>Route {{ r.number }}</span>
+      {% if r.is_best %}<span class="pill done">SynovAI's top pick</span>{% endif %}
+      <span class="route-chain">{{ r.steps | map(attribute='reaction') | join(' → ') }}</span>
+      {% if r.flags %}<span class="pill queued">FLAGGED · STEP{{ '' if r.flagged_steps | length == 1 else 'S' }} {{ r.flagged_steps | join(', ') }}</span>{% endif %}
+    </summary>
     {{ route_body(r) }}
   </details>
   {% endfor %}
-</div>
+</section>
 {% endif %}

@@ -1,20 +1,66 @@
 {% extends "base.html" %}
 {% block title %}Test controls · SynBBAIbridge{% endblock %}
 {% block body %}
-<h1>Test controls (simulated runs)</h1>
-<div class="card">
-  <p>Jobs finish after {{ mock.job_seconds }} s. Allowed lengths: {{ mock.allowed_lengths }}. Runs per student: {{ mock.runs_per_student }} route, {{ mock.super_sample_per_student }} SuperSample.</p>
-  <p class="muted">Triggers: email containing <code>notenrolled</code> or <code>twoprojects</code>; molecule name containing <code>blocked</code>, <code>dangerous</code>, <code>failrun</code> or <code>busy</code>.</p>
-  <form method="post" action="/dev/mock/poll"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Poll SynovAI now</button></form>
+<div class="page-head">
+  <div>
+    <p class="eyebrow"><span class="eyebrow-num">DEV</span> IN-MEMORY SIMULATOR</p>
+    <h1>Test controls (simulated runs)</h1>
+  </div>
+  <span class="pill queued">MOCK BACKEND</span>
 </div>
-<div class="card">
-  <h2>Approve a group (simulates the instructor)</h2>
-  <form method="post" action="/dev/mock/approve"><input type="hidden" name="csrf" value="{{ csrf }}">
-    <input type="email" name="email" value="{{ email }}" required> <button>Approve this student's group</button></form>
-  <p class="muted">Locked groups: {{ mock.locked_groups | sort | join(', ') or 'none' }}</p>
+
+<div class="split-7-5">
+  <section class="panel">
+    <div class="panel-head">
+      <h2>Simulator parameters</h2>
+      <span class="mono small muted">{{ mock.calls|length }} CALL(S)</span>
+    </div>
+    <p class="small">Jobs finish after <strong class="num">{{ mock.job_seconds }}s</strong>. Allowed lengths: <code class="num">{{ mock.allowed_lengths }}</code>. Runs per student: <strong class="num">{{ mock.runs_per_student }}</strong> route, <strong class="num">{{ mock.super_sample_per_student }}</strong> SuperSample.</p>
+    <p class="muted small">Triggers: email containing <code>notenrolled</code> or <code>twoprojects</code>; molecule name containing <code>blocked</code>, <code>dangerous</code>, <code>failrun</code> or <code>busy</code>.</p>
+    <form method="post" action="/dev/mock/poll" style="margin-top:var(--space-4)">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="secondary">Poll SynovAI now</button>
+    </form>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>Simulate approval</h2>
+      <span class="mono small muted">GROUP LOCK</span>
+    </div>
+    <form method="post" action="/dev/mock/approve">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="field">
+        <label class="field-label" for="mock-email">Student email</label>
+        <input id="mock-email" class="input-full" type="email" name="email" value="{{ email }}" required>
+      </div>
+      <button>Approve this student's group</button>
+    </form>
+    <p class="muted small" style="margin-top:var(--space-3)">Locked groups: <span class="mono">{{ mock.locked_groups | sort | join(', ') or 'none' }}</span></p>
+  </section>
 </div>
-<div class="card">
-  <h2>Jobs ({{ mock.jobs|length }}) · SynovAI calls so far: {{ mock.calls|length }}</h2>
-  <table>{% for j in mock.jobs.values() %}<tr><td class="mono">{{ j.id }}</td><td>{{ j.email }}</td><td>{{ j.name }}</td><td><code>{{ j.tool }}</code> · {% if j.tool == 'super_sample' and j.lengths %}{{ j.lengths | join(', ') }} steps{% else %}{{ j.num_steps }} steps{% endif %}</td></tr>{% else %}<tr><td class="muted">None yet.</td></tr>{% endfor %}</table>
-</div>
+
+<section class="panel panel-flush">
+  <div style="padding:var(--space-4) var(--space-5);border-bottom:1px solid var(--border-hairline)" class="inline space-between">
+    <h2 style="margin:0">Simulated jobs ({{ mock.jobs|length }})</h2>
+    <span class="mono small muted">IN MEMORY</span>
+  </div>
+  <div class="scroll">
+    <table class="list">
+      <thead><tr><th>Job ID</th><th>Student</th><th>Molecule</th><th>Tool &amp; lengths</th></tr></thead>
+      <tbody>
+      {% for j in mock.jobs.values() %}
+      <tr>
+        <td class="mono">{{ j.id }}</td>
+        <td>{{ j.email }}</td>
+        <td>{{ j.name }}</td>
+        <td><code>{{ j.tool }}</code> · <span class="num">{% if j.tool == 'super_sample' and j.lengths %}{{ j.lengths | join(', ') }} steps{% else %}{{ j.num_steps }} steps{% endif %}</span></td>
+      </tr>
+      {% else %}
+      <tr><td colspan="4" class="muted">No simulated jobs yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
 {% endblock %}

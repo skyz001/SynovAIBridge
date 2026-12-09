@@ -1,27 +1,64 @@
 {% extends "base.html" %}
 {% block title %}Submit · SynBBAIbridge{% endblock %}
 {% block body %}
-<h1>Submit your project molecule</h1>
-{% if panel.submissions_open != '1' %}<div class="msg warn"><strong>Submissions are paused.</strong> {{ panel.closed_message }}</div>{% endif %}
-<div class="card">
-  <p>Paste the whole block the BoodleBox bot printed, from <code>=== SYNBBAIBRIDGE SUBMISSION v1 ===</code> to <code>=== END SUBMISSION ===</code>. Nothing is sent to SynovAI until you confirm on the next screen.</p>
-  {% if errors %}<div class="msg bad"><strong>Please fix this, then paste again:</strong><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>{% endif %}
-  <form method="post" action="/submit">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <textarea name="block" required spellcheck="false" placeholder="=== SYNBBAIBRIDGE SUBMISSION v1 ===">{{ pasted }}</textarea>
-    <p><button>Check my submission</button></p>
-  </form>
+<div class="page-head">
+  <div>
+    <p class="eyebrow"><span class="eyebrow-num">01</span> TARGET INGESTION</p>
+    <h1>Submit your project molecule</h1>
+  </div>
+  <span class="pill">{{ tool_labels.get(panel.run_tool, panel.run_tool) }} · {{ panel.current_group }}</span>
 </div>
-{% if subs %}
-<div class="card">
-  <h2>Your submissions</h2>
-  <table>
-    <tr><th style="width:auto">Molecule</th><th style="width:auto">Steps</th><th style="width:auto">Status</th><th style="width:auto">Created</th></tr>
-    {% for s in subs %}
-    <tr><td><a href="/status/{{ s.id }}">{{ s.molecule_name }}</a></td><td>{% if (s.run_tool or 'predict_route') == 'super_sample' %}{{ s.lengths or s.route_steps }} <span class="pill">SuperSample</span>{% else %}{{ s.route_steps }}{% endif %}</td>
-        <td><span class="pill {{ s.status }}">{{ labels[s.status] }}</span></td><td class="muted">{{ s.created_at }}</td></tr>
-    {% endfor %}
-  </table>
-</div>
+
+{% if panel.submissions_open != '1' %}
+<div class="msg warn"><strong>Submissions are paused.</strong> {{ panel.closed_message }}</div>
 {% endif %}
+
+<div class="split-7-5">
+  <section class="panel">
+    <div class="panel-head">
+      <h2>Paste submission block</h2>
+      <span class="mono small muted">FORMAT v1</span>
+    </div>
+    <p class="muted small">Copy the full response from BoodleBox — from <code>=== SYNBBAIBRIDGE SUBMISSION v1 ===</code> through <code>=== END SUBMISSION ===</code>. Structure and enrollment are checked before anything is sent to SynovAI.</p>
+    {% if errors %}
+    <div class="msg bad"><strong>Correct these issues and paste again:</strong><ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+    {% endif %}
+    <form method="post" action="/submit">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="field">
+        <label class="field-label" for="block-input">BoodleBox block</label>
+        <textarea id="block-input" name="block" required spellcheck="false" placeholder="=== SYNBBAIBRIDGE SUBMISSION v1 ===">{{ pasted }}</textarea>
+      </div>
+      <button>Check my submission</button>
+    </form>
+  </section>
+
+  <aside class="panel">
+    <div class="panel-head">
+      <h2>Your submissions</h2>
+      <span class="mono small muted">{{ subs | length }} RECORD{{ '' if subs | length == 1 else 'S' }}</span>
+    </div>
+    {% if subs %}
+    <div class="scroll">
+      <table class="list">
+        <thead>
+          <tr><th>Molecule</th><th>Steps</th><th>Status</th><th>Date</th></tr>
+        </thead>
+        <tbody>
+        {% for s in subs %}
+          <tr>
+            <td><a href="/status/{{ s.id }}">{{ s.molecule_name }}</a></td>
+            <td class="num">{% if (s.run_tool or 'predict_route') == 'super_sample' %}{{ s.lengths or s.route_steps }} <span class="pill">SuperSample</span>{% else %}{{ s.route_steps }}{% endif %}</td>
+            <td><span class="pill {{ s.status }}">{{ labels[s.status] }}</span></td>
+            <td class="mono small muted">{{ s.created_at[:10] }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="muted small">No submissions recorded for your account yet. Completed runs and route analyses will appear here.</p>
+    {% endif %}
+  </aside>
+</div>
 {% endblock %}

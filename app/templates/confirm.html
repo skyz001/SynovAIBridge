@@ -1,43 +1,87 @@
 {% extends "base.html" %}
 {% block title %}Confirm · SynBBAIbridge{% endblock %}
 {% block body %}
-<h1>Check and confirm</h1>
-<p class="muted">Each run is limited. Nothing has been sent to SynovAI yet.</p>
+<div class="page-head">
+  <div>
+    <p class="eyebrow"><span class="eyebrow-num">02</span> PRE-DISPATCH VERIFICATION</p>
+    <h1>{{ sub.molecule_name }}</h1>
+  </div>
+  <span class="pill queued">Not sent to SynovAI yet</span>
+</div>
+
 {% if error %}<div class="msg bad">{{ error }}</div>{% endif %}
 {% for w in warnings %}<div class="msg warn">{{ w }}</div>{% endfor %}
-<div class="grid">
-  <div class="card mol">{{ svg | safe }}</div>
-  <div class="card">
-    <table>
+
+<div class="split-5-7">
+  <aside class="panel sticky-col">
+    <div class="panel-head">
+      <h2>Specimen structure</h2>
+      <span class="mono small muted">{{ sub.formula }}</span>
+    </div>
+    <div class="specimen-plate">
+      {{ svg | safe }}
+      <div class="plate-caption">
+        <span>RDKIT 2D DEPICTION</span>
+        <span>{{ sub.formula }}</span>
+      </div>
+    </div>
+    <table style="margin-top:var(--space-4)">
       <tr><th>Molecule</th><td><strong>{{ sub.molecule_name }}</strong></td></tr>
-      <tr><th>Formula</th><td>{{ sub.formula }}</td></tr>
-      <tr><th>SMILES</th><td><span class="mono">{{ sub.canonical_smiles }}</span><br><span class="smiles-tools"><button type="button" class="smbtn" data-copy="{{ sub.canonical_smiles }}" onclick="copySmiles(this)">Copy SMILES</button><a href="{{ sub.canonical_smiles | molview_url }}" target="_blank" rel="noopener">Open in MolView</a></span></td></tr>
+      <tr><th>SMILES</th><td><span class="mono">{{ sub.canonical_smiles }}</span><br><span class="smiles-tools"><button type="button" class="smbtn" data-copy="{{ sub.canonical_smiles }}" onclick="copySmiles(this)">Copy SMILES</button><a class="smbtn" href="{{ sub.canonical_smiles | molview_url }}" target="_blank" rel="noopener">Open in MolView</a></span></td></tr>
       <tr><th>Name check</th><td>{% if sub.name_check == 'match' %}<span class="pill done">Matches name</span>{% elif sub.name_check == 'skipped' %}<span class="pill">Not checked</span>{% else %}<span class="pill queued">Check drawing</span>{% endif %}</td></tr>
-      <tr><th>Group</th><td>{{ sub.bridge_group or sub.synovai_group or sub.block_group }}{% if sub.synovai_group and sub.bridge_group and sub.synovai_group != sub.bridge_group %} <span class="muted">(SynovAI: {{ sub.synovai_group }})</span>{% endif %}</td></tr>
+      <tr><th>Group</th><td>{{ sub.bridge_group or sub.synovai_group or sub.block_group }}{% if sub.synovai_group and sub.bridge_group and sub.synovai_group != sub.bridge_group %} <span class="muted small">(SynovAI: {{ sub.synovai_group }})</span>{% endif %}</td></tr>
       <tr><th>Class</th><td>{{ class_name }}</td></tr>
     </table>
-  </div>
-</div>
-<div class="card">
-  <form method="post" action="/confirm/{{ sub.id }}">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    {% if projects|length > 1 %}
-      <p><label>Project<br><select name="class_project" required>{% for p in projects %}<option value="{{ p.id }}">{{ p.title }} ({{ p.runs_left.get(run_tool, 0) }} {{ 'SuperSample' if run_tool == 'super_sample' else 'route' }} run(s) left)</option>{% endfor %}</select></label></p>
-    {% else %}
-      <input type="hidden" name="class_project" value="{{ projects[0].id }}">
-      <p><strong>{{ projects[0].title }}</strong> · <span class="muted">{{ projects[0].runs_left.get(run_tool, 0) }} {{ 'SuperSample' if run_tool == 'super_sample' else 'route' }} run(s) left</span></p>
-    {% endif %}
-    {% if run_tool == 'super_sample' %}
-      <p><strong>Run method:</strong> SuperSample (parameter sweep)</p>
-      <p><strong>Route lengths to sweep:</strong> {{ sweep_lengths | join(', ') }} steps
-        <br><span class="muted">Set by your instructor. Sweeps parameter permutations across these lengths and merges unique routes into one job.</span></p>
-    {% else %}
-      <p><label>Target route length (steps)<br><select name="route_steps">{% for n in allowed_lengths %}<option value="{{ n }}" {% if n == default_steps %}selected{% endif %}>{{ n }} steps{% if n == sub.route_steps %} (from the bot){% endif %}</option>{% endfor %}</select></label>
-        <br><span class="muted">A target, not a hard limit; routes can come back longer.</span></p>
-    {% endif %}
-    <p><strong>Rationale:</strong> {{ sub.rationale }}</p>
-    <p><button>Submit to SynovAI</button></p>
-  </form>
-  <form method="post" action="/cancel/{{ sub.id }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Cancel</button></form>
+  </aside>
+
+  <section class="panel">
+    <div class="panel-head">
+      <h2>Execution parameters</h2>
+      <span class="pill">{{ tool_labels.get(run_tool, run_tool) }}</span>
+    </div>
+    <p class="muted small">Runs are limited per student. Verify the structure drawing on the left matches your intended target before dispatching.</p>
+    <form id="confirm-form" method="post" action="/confirm/{{ sub.id }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="field">
+        {% if projects|length > 1 %}
+          <label class="field-label" for="proj-select">Class project</label>
+          <select id="proj-select" class="input-full" name="class_project" required>{% for p in projects %}<option value="{{ p.id }}">{{ p.title }} ({{ p.runs_left.get(run_tool, 0) }} {{ 'SuperSample' if run_tool == 'super_sample' else 'route' }} run(s) left)</option>{% endfor %}</select>
+        {% else %}
+          <input type="hidden" name="class_project" value="{{ projects[0].id }}">
+          <span class="field-label">Class project</span>
+          <p><strong>{{ projects[0].title }}</strong> · <span class="mono small muted">{{ projects[0].runs_left.get(run_tool, 0) }} {{ 'SuperSample' if run_tool == 'super_sample' else 'route' }} run(s) left</span></p>
+        {% endif %}
+      </div>
+
+      {% if run_tool == 'super_sample' %}
+      <div class="section-block">
+        <span class="field-label">Run method</span>
+        <p><strong>SuperSample</strong> <span class="muted small">(parameter sweep)</span></p>
+        <span class="field-label">Route lengths to sweep</span>
+        <p class="num"><strong>{{ sweep_lengths | join(', ') }} steps</strong></p>
+        <p class="muted small">Configured by your instructor. Sweeps parameter permutations across these lengths and merges unique routes into one job.</p>
+      </div>
+      {% else %}
+      <div class="field">
+        <label class="field-label" for="steps-select">Target route length (steps)</label>
+        <select id="steps-select" class="input-sm" name="route_steps">{% for n in allowed_lengths %}<option value="{{ n }}" {% if n == default_steps %}selected{% endif %}>{{ n }} steps{% if n == sub.route_steps %} (from the bot){% endif %}</option>{% endfor %}</select>
+        <p class="muted small" style="margin-top:6px">A target, not a hard limit; returned routes can be longer.</p>
+      </div>
+      {% endif %}
+
+      <div class="section-block">
+        <span class="field-label">Project rationale</span>
+        <p>{{ sub.rationale }}</p>
+      </div>
+    </form>
+
+    <div class="inline" style="margin-top:var(--space-5)">
+      <button type="submit" form="confirm-form">Submit to SynovAI</button>
+      <form method="post" action="/cancel/{{ sub.id }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="secondary">Cancel</button>
+      </form>
+    </div>
+  </section>
 </div>
 {% endblock %}

@@ -4,66 +4,39 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}SynBBAIbridge{% endblock %}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700&family=JetBrains+Mono:wght@400;500;600&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/tokens.css">
+<link rel="stylesheet" href="/static/console.css">
 {% block head %}{% endblock %}
-<style>
-:root{--bg:#f7f7f5;--card:#fff;--fg:#1d1d1b;--muted:#6b6b66;--line:#e2e1dc;--accent:#2f5d8a;--ok:#2e7d4f;--warn:#9a6a00;--bad:#b3261e;--warnbg:#fff6df;--badbg:#fdecea;--okbg:#e8f5ec}
-@media (prefers-color-scheme: dark){:root{--bg:#161615;--card:#1f1f1d;--fg:#ecebe6;--muted:#a3a29c;--line:#34332f;--accent:#8db7e0;--ok:#6fcf97;--warn:#e6b450;--bad:#f28b82;--warnbg:#3a2f12;--badbg:#3d1c1a;--okbg:#17321f}
- .card.mol{background:#fafaf8}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--card)}
-header a{color:var(--fg);text-decoration:none;font-weight:600}header form{display:inline}
-main{max-width:860px;margin:0 auto;padding:20px 16px 60px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px;margin:16px 0}
-h1{font-size:1.5rem;margin:.2em 0 .6em}h2{font-size:1.15rem;margin:0 0 .6em}
-textarea{width:100%;min-height:260px;font:13px/1.4 ui-monospace,Menlo,Consolas,monospace;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
-input[type=email],select{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);max-width:100%}
-button,.btn{font:inherit;font-weight:600;padding:9px 16px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer;text-decoration:none;display:inline-block}
-@media (prefers-color-scheme: dark){button,.btn{color:#111}}
-button.secondary{background:transparent;color:var(--accent)}
-.msg{border-radius:8px;padding:10px 14px;margin:10px 0}.msg ul{margin:.3em 0;padding-left:1.2em}
-.bad{background:var(--badbg);color:var(--bad)}.warn{background:var(--warnbg);color:var(--warn)}.ok{background:var(--okbg);color:var(--ok)}
-.banner{background:var(--warnbg);color:var(--warn);padding:6px 16px;font-size:.9rem;text-align:center}.banner.live{background:var(--okbg);color:var(--ok)}
-.modes{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0}.modes label{flex:1 1 220px;border:1px solid var(--line);border-radius:10px;padding:10px 12px;cursor:pointer}.modes label.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}.modes small{display:block;color:var(--muted)}
-input[type=password]{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);width:100%;max-width:420px}
-table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{color:var(--muted);font-weight:600;width:34%}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media (max-width:640px){.grid{grid-template-columns:1fr}}
-.mol{display:flex;justify-content:center}.mol svg{max-width:100%;height:auto}
-code,.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em;word-break:break-all}
-.muted{color:var(--muted)}.pill{display:inline-block;padding:2px 10px;border-radius:999px;font-size:.85rem;font-weight:600;background:var(--line)}
-.pill.done,.pill.approved{background:var(--okbg);color:var(--ok)}.pill.failed,.pill.refused,.pill.submit_unknown{background:var(--badbg);color:var(--bad)}.pill.queued,.pill.running,.pill.submitting{background:var(--warnbg);color:var(--warn)}
-pre.transcript{white-space:pre-wrap;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;max-height:520px;overflow:auto}
-main.wide{max-width:1240px}
-.nav{display:flex;gap:4px;flex-wrap:wrap;margin:0 0 8px}.nav a{padding:6px 12px;border-radius:8px;color:var(--fg);text-decoration:none;font-weight:600;font-size:.95rem}.nav a.on{background:var(--card);border:1px solid var(--line)}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:16px 0}.tile{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;text-decoration:none;color:var(--fg)}.tile b{display:block;font-size:1.6rem;line-height:1.2}.tile span{color:var(--muted);font-size:.9rem}
-table.list th{width:auto;white-space:nowrap}table.list td{font-size:.95rem}.scroll{overflow-x:auto}
-.filters{display:flex;gap:8px;flex-wrap:wrap;align-items:end}.filters label{font-size:.85rem;color:var(--muted)}.filters input[type=search],.filters select,input[type=text]{font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);max-width:100%}
-.inline{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.inline form{margin:0}
-.turn{padding:8px 12px;border-radius:8px;margin:6px 0;white-space:pre-wrap;font-size:.95rem}.turn.STUDENT{background:var(--okbg);margin-left:12%}.turn.BOT{background:var(--bg);border:1px solid var(--line);margin-right:12%}.turn .who{display:block;font-size:.75rem;font-weight:700;color:var(--muted);letter-spacing:.04em}
-.flag{color:var(--bad);font-weight:700}details summary{cursor:pointer;color:var(--accent);font-weight:600}
-.status-open{color:var(--ok);font-weight:700}.status-closed{color:var(--bad);font-weight:700}
-.routes h4{margin:14px 0 6px;font-size:1rem}.route{border-top:1px solid var(--line);padding:10px 0}.route>summary{padding:4px 0;line-height:1.7}.route>summary .muted{font-weight:400;font-size:.9rem}
-.route-meta{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.route-meta span{background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:2px 10px;font-size:.85rem}
-.rstep{border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:10px 0}.rstep.flagged{border-color:var(--warn)}
-.molrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px}.molfig{margin:0;text-align:center;max-width:46%}.molfig img{background:#fff;border:1px solid var(--line);border-radius:8px;max-width:100%;height:auto;display:block}
-.molfig figcaption{font-size:.8rem;color:var(--muted);max-width:220px;overflow-wrap:anywhere}.molrow .arrow,.molrow .plus{font-size:1.4rem;color:var(--muted);padding:0 2px}
-table.rtable th{width:30%;font-size:.9rem}table.rtable td{font-size:.95rem}.chem{border-bottom:1px dotted var(--muted);cursor:help}.rflag{font-size:.93rem}
-.steps{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}.steps span{padding:4px 10px;border-radius:999px;border:1px solid var(--line);font-size:.85rem;color:var(--muted)}.steps span.on{border-color:var(--accent);color:var(--accent);font-weight:600}
-.smiles-tools{display:inline-flex;gap:8px;align-items:center;margin-top:4px;font-size:.85rem}.smbtn{padding:2px 8px;font-size:.8rem;font-weight:600;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--accent);cursor:pointer}
-</style>
 </head>
 <body>
 {% if mode == 'mock' %}
-<div class="banner">Test mode: {% if settings.sso_mode == 'dev' %}test sign-in · {% endif %}SynovAI not connected yet, runs are simulated (<a href="/dev/mock">test controls</a>)</div>
+<div class="mode-strip"><span class="led" aria-hidden="true"></span><span>TEST MODE{% if settings.sso_mode == 'dev' %} · TEST SIGN-IN{% endif %} · SynovAI not connected, runs are simulated (<a href="/dev/mock">test controls</a>)</span></div>
 {% elif settings.sso_mode == 'dev' %}
-<div class="banner live">Publish mode: <strong>runs go to the real SynovAI</strong> · test sign-in until Huntington SSO is set up (invited emails only)</div>
+<div class="mode-strip live"><span class="led" aria-hidden="true"></span><span>PUBLISH MODE · <strong>runs go to the real SynovAI</strong> · test sign-in (invited emails only)</span></div>
 {% endif %}
-<header>
-  <a href="/">SynBBAIbridge</a>
-  {% if email %}<span class="muted">{{ email }}
-    {% if is_instructor %}· <a href="/admin">Control panel</a>{% endif %}
-    <form method="post" action="/logout"><button class="secondary" style="padding:4px 10px;margin-left:8px">Sign out</button></form></span>{% endif %}
+<header class="topbar">
+  <a href="/" class="brand">
+    <span class="brand-mark" aria-hidden="true">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5">
+        <polygon points="8,1.5 13.6,4.75 13.6,11.25 8,14.5 2.4,11.25 2.4,4.75"/>
+        <circle cx="8" cy="8" r="2.2"/>
+      </svg>
+    </span>
+    <span>SynBBAIbridge</span>
+    <span class="brand-sub">SYNTHESIS CONSOLE</span>
+  </a>
+  {% if email %}
+  <div class="topbar-right">
+    <span class="topbar-email">{{ email }}</span>
+    {% if is_instructor %}<a href="/admin" class="topbar-link">Control panel</a>{% endif %}
+    <form method="post" action="/logout"><button class="topbar-signout">Sign out</button></form>
+  </div>
+  {% endif %}
 </header>
-<main class="{% block main_class %}{% endblock %}">{% block body %}{% endblock %}</main>
+<main class="shell {% block main_class %}{% endblock %}">{% block body %}{% endblock %}</main>
 <script>
 function copySmiles(btn){var t=btn.dataset.copy||"";if(!navigator.clipboard)return;navigator.clipboard.writeText(t).then(function(){var old=btn.textContent;btn.textContent="Copied";setTimeout(function(){btn.textContent=old;},1400);});}
 </script>

@@ -2,27 +2,75 @@
 {% block title %}Status · SynBBAIbridge{% endblock %}
 {% block head %}{% if sub.status in ('queued','running','submitting') or (sub.status == 'done' and not (routes and routes.routes)) %}<meta http-equiv="refresh" content="30">{% endif %}{% endblock %}
 {% block body %}
-<h1>{{ sub.molecule_name }}</h1>
-<p><span class="pill {{ sub.status }}">{{ labels[sub.status] }}{% if sub.status == 'queued' and sub.queue_position %} (position {{ sub.queue_position }}){% endif %}</span>{% if sub.status in ('queued','running','submitting') and elapsed %} <span class="muted">· elapsed: {{ elapsed }}</span>{% endif %}</p>
+<div class="page-head">
+  <div>
+    <p class="eyebrow"><span class="eyebrow-num">03</span> RUN TELEMETRY · #{{ sub.id }}</p>
+    <h1>{{ sub.molecule_name }}</h1>
+  </div>
+  <div class="inline">
+    <span class="pill {{ sub.status }}">{{ labels[sub.status] }}{% if sub.status == 'queued' and sub.queue_position %} (position {{ sub.queue_position }}){% endif %}</span>
+    {% if sub.status in ('queued','running','submitting') and elapsed %}<span class="mono small muted">elapsed: {{ elapsed }}</span>{% endif %}
+  </div>
+</div>
+
 {% set order = ['queued','running','done','approved'] %}
-<div class="steps">{% for s in order %}<span class="{% if sub.status == s %}on{% endif %}">{{ {'queued':'Queued','running':'Running','done':'Done','approved':'Approved'}[s] }}</span>{% endfor %}</div>
-{% if sub.status in ('queued','running','submitting') and (sub.run_tool or 'predict_route') == 'super_sample' %}<div class="msg warn">SuperSample sweeps multiple parameter combinations and merges the unique routes. It usually takes several minutes — this page refreshes automatically.</div>{% endif %}
-{% if mode == 'live' and (sub.run_mode or 'mock') == 'mock' %}<div class="msg warn">This was a simulated run from test mode. It didn't reach SynovAI and didn't use a run.</div>{% endif %}
+<div class="steps" role="list" aria-label="Submission progress">
+  {% for s in order %}
+  <span role="listitem" class="{% if sub.status == s %}on{% endif %}">0{{ loop.index }} · {{ {'queued':'Queued','running':'Running','done':'Done','approved':'Approved'}[s] }}</span>
+  {% endfor %}
+</div>
+
+{% if sub.status in ('queued','running','submitting') and (sub.run_tool or 'predict_route') == 'super_sample' %}
+<div class="msg warn">SuperSample sweeps multiple parameter combinations and merges the unique routes. It usually takes several minutes — this page refreshes automatically.</div>
+{% endif %}
+{% if mode == 'live' and (sub.run_mode or 'mock') == 'mock' %}
+<div class="msg warn">This was a simulated run from test mode. It didn't reach SynovAI and didn't use a run.</div>
+{% endif %}
 {% if sub.error_text %}<div class="msg bad">{{ sub.error_text }}</div>{% endif %}
 {% if sub.status == 'done' %}<div class="msg ok">The route is ready. Your instructor reviews it in SynovAI; this page shows "Approved" once they approve your group's route.</div>{% endif %}
 {% if sub.status == 'approved' %}<div class="msg ok">Your group's route was approved by your instructor.</div>{% endif %}
-<div class="card">
-  <table>
+
+<div class="split-4-8">
+  <aside class="panel sticky-col">
+    <div class="panel-head">
+      <h2>Run metadata</h2>
+      <span class="mono small muted">#{{ sub.id }}</span>
+    </div>
     {% set smi = sub.canonical_smiles or sub.smiles %}
-    <tr><th>SMILES</th><td><span class="mono">{{ smi }}</span><br><span class="smiles-tools"><button type="button" class="smbtn" data-copy="{{ smi }}" onclick="copySmiles(this)">Copy SMILES</button><a href="{{ smi | molview_url }}" target="_blank" rel="noopener">Open in MolView</a></span></td></tr>
-    <tr><th>Run method</th><td>{{ tool_labels.get(sub.run_tool or 'predict_route', sub.run_tool or 'predict_route') }}</td></tr>
-    {% if (sub.run_tool or 'predict_route') == 'super_sample' and sub.lengths %}<tr><th>Lengths swept</th><td>{{ sub.lengths.split(',') | join(', ') }} steps</td></tr>{% else %}<tr><th>Route length</th><td>{{ sub.route_steps }} steps</td></tr>{% endif %}
-    <tr><th>Project</th><td>{{ sub.project_title or '' }}</td></tr>
-    <tr><th>Group</th><td>{{ sub.synovai_group or sub.bridge_group or sub.block_group }}</td></tr>
-    <tr><th>Submitted</th><td>{{ sub.submitted_at or '' }}</td></tr>
-    {% if sub.view_url %}<tr><th>Result</th><td><a href="{{ sub.view_url }}" target="_blank" rel="noopener">Open in SynovAI</a></td></tr>{% endif %}
-  </table>
+    <table>
+      <tr><th>SMILES</th><td><span class="mono">{{ smi }}</span><br><span class="smiles-tools"><button type="button" class="smbtn" data-copy="{{ smi }}" onclick="copySmiles(this)">Copy SMILES</button><a class="smbtn" href="{{ smi | molview_url }}" target="_blank" rel="noopener">Open in MolView</a></span></td></tr>
+      <tr><th>Run method</th><td>{{ tool_labels.get(sub.run_tool or 'predict_route', sub.run_tool or 'predict_route') }}</td></tr>
+      {% if (sub.run_tool or 'predict_route') == 'super_sample' and sub.lengths %}
+      <tr><th>Lengths swept</th><td class="num">{{ sub.lengths.split(',') | join(', ') }} steps</td></tr>
+      {% else %}
+      <tr><th>Route length</th><td class="num">{{ sub.route_steps }} steps</td></tr>
+      {% endif %}
+      <tr><th>Project</th><td>{{ sub.project_title or '—' }}</td></tr>
+      <tr><th>Group</th><td>{{ sub.synovai_group or sub.bridge_group or sub.block_group }}</td></tr>
+      <tr><th>Submitted</th><td class="mono small">{{ (sub.submitted_at or '—') | replace('T',' ') | replace('Z',' UTC') }}</td></tr>
+      {% if sub.view_url %}<tr><th>SynovAI</th><td><a href="{{ sub.view_url }}" target="_blank" rel="noopener">Open in SynovAI</a></td></tr>{% endif %}
+    </table>
+    <p class="small muted" style="margin-top:var(--space-4)">
+      {% if sub.status == 'done' and routes and routes.routes %}Reload later to check approval status. {% endif %}
+      {% if sub.status in ('queued','running') %}Auto-refreshing every 30s. {% endif %}
+      <a href="/submit">Back to submissions</a>
+    </p>
+  </aside>
+
+  <div>
+    {% include "_routes.html" %}
+    {% if not (routes and routes.routes) %}
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Synthesis routes</h2>
+        <span class="mono small muted">PENDING</span>
+      </div>
+      <p class="muted small">
+        {% if sub.status in ('queued','running','submitting') %}Waiting for SynovAI to return predicted routes. They will be parsed and rendered here automatically when the run finishes.
+        {% else %}No route data recorded for this submission.{% endif %}
+      </p>
+    </section>
+    {% endif %}
+  </div>
 </div>
-{% include "_routes.html" %}
-<p class="muted">{% if sub.status == 'done' and routes and routes.routes %}Reload this page later to see whether the route was approved.{% endif %}{% if sub.status in ('queued','running') %}This page refreshes every 30 seconds.{% endif %} <a href="/submit">Back</a></p>
 {% endblock %}

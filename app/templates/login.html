@@ -1,29 +1,57 @@
 {% extends "base.html" %}
 {% block title %}Sign in · SynBBAIbridge{% endblock %}
 {% block body %}
-<h1>Sign in</h1>
-<div class="card">
-{% if settings.sso_mode == 'dev' %}
-  <p>This is the <strong>test sign-in</strong>. Real use will go through access codes or Huntington SSO.</p>
-  {% if error %}<div class="msg bad">{{ error }}</div>{% endif %}
-  <form method="post" action="/login">
-    <label>Email<br><input type="email" name="email" required autofocus placeholder="jdoe@huntington.edu" style="width:320px"></label>
-    {% if settings.test_login_password %}<p><label>Test password<br><input type="password" name="password" required style="width:320px;font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)"></label></p>{% endif %}
-    <p><button>Sign in</button></p>
-  </form>
-{% elif settings.sso_mode == 'codes' %}
-  <p>Sign in with your {% if settings.student_email_domain %}<strong>@{{ settings.student_email_domain }}</strong> {% endif %}email and the personal access code from your instructor.</p>
-  {% if error %}<div class="msg bad">{{ error }}</div>{% endif %}
-  <form method="post" action="/login">
-    <label>Email<br><input type="email" name="email" required autofocus placeholder="jdoe@huntington.edu" style="width:320px"></label>
-    <p><label>Access code<br><input type="password" name="password" required autocomplete="one-time-code" placeholder="XXXX-XXXX" style="width:320px"></label></p>
-    <p><button>Sign in</button></p>
-  </form>
-  <p class="muted">Lost your code? Ask your instructor to reset it in the control panel.</p>
-{% else %}
-  {% if error %}<div class="msg bad">{{ error }}</div>{% endif %}
-  <p>Use your Huntington Microsoft account (the one you use for email).</p>
-  <p><a class="btn" href="/sso/start">Sign in with Huntington SSO</a></p>
-{% endif %}
+<div class="auth-split">
+  <aside class="auth-aside">
+    <div>
+      <p class="eyebrow"><span class="eyebrow-num">00</span> ORGANIC II SYNTHESIS BRIDGE</p>
+      <h1>BoodleBox to SynovAI</h1>
+      <p class="small" style="color:var(--ink-inverse-muted);margin-top:var(--space-3)">Validate molecular structures with RDKit and PubChem, dispatch retrosynthesis runs under your class allocation, and inspect flagged steps before lab review.</p>
+    </div>
+    <div class="auth-specs">
+      <div><span>ENVIRONMENT</span><strong>{{ 'SIMULATED' if mode == 'mock' else 'LIVE SYNOVAI' }}</strong></div>
+      <div><span>RUN METHOD</span><strong>{{ tool_labels.get(panel.run_tool, panel.run_tool) | upper }}</strong></div>
+      <div><span>AUTH</span><strong>{% if settings.sso_mode == 'oidc' %}HUNTINGTON SSO{% elif settings.sso_mode == 'codes' %}ACCESS CODES{% else %}TEST SIGN-IN{% endif %}</strong></div>
+      {% if settings.student_email_domain %}<div><span>DOMAIN</span><strong>@{{ settings.student_email_domain }}</strong></div>{% endif %}
+    </div>
+  </aside>
+  <section class="auth-main">
+    <p class="eyebrow"><span class="eyebrow-num">01</span> AUTHENTICATION</p>
+    <h2 style="font-size:var(--text-lg);margin-bottom:var(--space-4)">Sign in</h2>
+    {% if error %}<div class="msg bad">{{ error }}</div>{% endif %}
+    {% if settings.sso_mode == 'dev' %}
+      <p class="muted small">Test sign-in is active. Production runs use personal access codes or Huntington SSO.</p>
+      <form method="post" action="/login">
+        <div class="field">
+          <label class="field-label" for="login-email">Email address</label>
+          <input id="login-email" class="input-md" type="email" name="email" required autofocus placeholder="jdoe@huntington.edu">
+        </div>
+        {% if settings.test_login_password %}
+        <div class="field">
+          <label class="field-label" for="login-pw">Test password</label>
+          <input id="login-pw" class="input-md" type="password" name="password" required>
+        </div>
+        {% endif %}
+        <button>Sign in</button>
+      </form>
+    {% elif settings.sso_mode == 'codes' %}
+      <p class="muted small">Enter your {% if settings.student_email_domain %}<strong>@{{ settings.student_email_domain }}</strong> {% endif %}email and the personal access code issued by your instructor.</p>
+      <form method="post" action="/login">
+        <div class="field">
+          <label class="field-label" for="login-email">Email address</label>
+          <input id="login-email" class="input-md" type="email" name="email" required autofocus placeholder="jdoe@huntington.edu">
+        </div>
+        <div class="field">
+          <label class="field-label" for="login-code">Access code</label>
+          <input id="login-code" class="input-md mono" type="password" name="password" required autocomplete="one-time-code" placeholder="XXXX-XXXX">
+        </div>
+        <button>Sign in</button>
+      </form>
+      <p class="muted small" style="margin-top:var(--space-4)">Lost your code? Ask your instructor to reset it in the control panel.</p>
+    {% else %}
+      <p class="muted small">Authenticate with your Huntington Microsoft account to link submissions to your class record.</p>
+      <p><a class="btn" href="/sso/start">Sign in with Huntington SSO</a></p>
+    {% endif %}
+  </section>
 </div>
 {% endblock %}
