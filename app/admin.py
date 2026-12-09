@@ -16,7 +16,7 @@ import re
 from typing import Callable
 
 from fastapi import FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from . import auth, explain, poller
 from .parse import EMAIL_RE
@@ -144,6 +144,8 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
                       known_groups=known_groups, calls_available=client.limiter.available(),
                       calls_per_min=client.limiter.per_minute, reserve=poller.RESERVE,
                       poller_info=poller_status.summary() if poller_status else {},
+                      traffic_stats=store.synovai_traffic_stats(live_only=True),
+                      live_pause_reason=bridge.live_pause_reason(),
                       test_count=store.count_test_submissions(), all_count=store.count_all_submissions(),
                       access_code_count=len(store.list_access_codes()),
                       group_of=group_of,
@@ -293,7 +295,7 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         if client.limiter.available() <= poller.RESERVE:
             return go(request, "/admin", "SynovAI's shared limit is nearly used this minute. Try again shortly.")
         try:
-            data = await client.get_projects(actor, max_wait=0)
+            data = await client.get_projects(actor, max_wait=0, source="admin_check_key")
         except SynovAIError as exc:
             if exc.code in KEY_OK_CODES:
                 ok, msg = True, "SynovAI accepted the key."
@@ -333,9 +335,95 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
     @app.post("/admin/poll-now")
     async def poll_now(request: Request, csrf: str = Form("")):
         actor = admin_post(request, csrf)
-        calls = await poller.poll_once(store, bridge, 0, 0, status=poller_status)
+        calls = await poller.poll_once(store, bridge, 0, 0, status=poller_status, respect_pause=False)
         store.audit(actor, "poll_now", f"{calls} SynovAI call(s)")
         return go(request, "/admin", f"Checked SynovAI ({calls} call(s) used).")
+
+    # ------------------------------------------------------------ traffic monitor & kill switch
+    def _traffic_payload(live_only: bool) -> dict:
+        panel = store.get_settings()
+        live_client = bridge.client_for("live")
+        limiter = live_client.limiter if live_client else bridge.live_limiter
+        pause_reason = bridge.live_pause_reason()
+        return {
+            "stats": store.synovai_traffic_stats(live_only=live_only),
+            "live_stats": store.synovai_traffic_stats(live_only=True),
+            "calls_available": limiter.available(),
+            "calls_per_min": limiter.per_minute,
+            "reserve": poller.RESERVE,
+            "synovai_paused": panel["synovai_paused"] == "1",
+            "poller_paused": panel["poller_paused"] == "1",
+            "daily_limit": int(panel["synovai_daily_limit"]) if panel["synovai_daily_limit"].isdigit() else 0,
+            "pause_reason": pause_reason[1] if pause_reason else "",
+            "poller": poller_status.summary() if poller_status else {},
+            "recent": store.recent_synovai_requests(150, live_only=live_only),
+        }
+
+    @app.get("/admin/traffic", response_class=HTMLResponse)
+    async def traffic_page(request: Request, scope: str = "live"):
+        require_admin(request)
+        live_only = scope != "all"
+        resp = render(request, "admin/traffic.html", scope="live" if live_only else "all",
+                      t=_traffic_payload(live_only), msg=request.session.pop("flash", ""))
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.get("/admin/traffic.json")
+    async def traffic_json(request: Request, scope: str = "live"):
+        require_admin(request)
+        return JSONResponse(_traffic_payload(scope != "all"), headers={"Cache-Control": "no-store"})
+
+    @app.get("/admin/traffic.csv")
+    async def traffic_csv(request: Request, scope: str = "all"):
+        actor = require_admin(request)
+        rows = store.recent_synovai_requests(5000, live_only=(scope == "live"))
+        cols = ["id", "at", "run_mode", "source", "method", "path", "actor", "status_code", "ok", "duration_ms", "detail"]
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(cols)
+        for r in rows:
+            w.writerow([_csv_safe(r.get(c)) for c in cols])
+        store.audit(actor, "export_traffic_csv", f"{len(rows)} row(s)")
+        name = f"synovaibridge-traffic-{now_iso()[:10]}.csv"
+        return Response(buf.getvalue(), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    @app.post("/admin/synovai-pause")
+    async def set_synovai_pause(request: Request, csrf: str = Form(""), paused: str = Form(""),
+                                next_url: str = Form("/admin/traffic")):
+        actor = admin_post(request, csrf)
+        dest = next_url if next_url in ("/admin", "/admin/traffic") else "/admin/traffic"
+        val = "1" if paused == "1" else "0"
+        store.set_setting("synovai_paused", val)
+        store.audit(actor, "synovai_pause" if val == "1" else "synovai_resume",
+                    "emergency kill switch engaged" if val == "1" else "live SynovAI traffic resumed")
+        msg = ("EMERGENCY PAUSE ON: all live SynovAI API traffic is blocked." if val == "1"
+               else "Live SynovAI API traffic resumed.")
+        return go(request, dest, msg)
+
+    @app.post("/admin/poller-pause")
+    async def set_poller_pause(request: Request, csrf: str = Form(""), paused: str = Form("")):
+        actor = admin_post(request, csrf)
+        val = "1" if paused == "1" else "0"
+        store.set_setting("poller_paused", val)
+        store.audit(actor, "poller_pause" if val == "1" else "poller_resume",
+                    "background polling paused" if val == "1" else "background polling resumed")
+        return go(request, "/admin/traffic",
+                  "Background polling paused (manual submissions and manual Check now still work)." if val == "1"
+                  else "Background polling resumed.")
+
+    @app.post("/admin/traffic-limit")
+    async def set_traffic_limit(request: Request, csrf: str = Form(""), daily_limit: str = Form("0")):
+        actor = admin_post(request, csrf)
+        raw = daily_limit.strip() or "0"
+        if not raw.isdigit() or int(raw) > 100_000:
+            return go(request, "/admin/traffic", "Daily limit must be a whole number from 0 (unlimited) to 100000.")
+        val = str(int(raw))
+        store.set_setting("synovai_daily_limit", val)
+        store.audit(actor, "set_daily_limit", f"{val}/24h" if int(val) else "unlimited")
+        return go(request, "/admin/traffic",
+                  f"Daily live SynovAI call cap set to {val} calls / 24h." if int(val)
+                  else "Daily live SynovAI call cap removed (unlimited).")
 
     # ------------------------------------------------------------ data & backups
     @app.get("/admin/backup.db")
@@ -451,7 +539,7 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         if client.limiter.available() <= poller.RESERVE:
             return back(request, sub_id, "SynovAI's shared limit is nearly used this minute. Try again shortly.")
         try:
-            job = await client.get_job(sub["job_id"], max_wait=0)
+            job = await client.get_job(sub["job_id"], max_wait=0, source="admin_refresh", actor=sub["sso_email"])
         except SynovAIError as exc:
             store.audit(actor, "refresh", f"error {exc.code}", sub_id)
             return back(request, sub_id, f"SynovAI said: {exc.message}")

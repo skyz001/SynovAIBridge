@@ -1,0 +1,235 @@
+{% extends "admin/_base.html" %}
+{% set page = 'traffic' %}
+{% block title %}SynovAI traffic · SynovAIBridge{% endblock %}
+{% block admin_body %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow"><span class="eyebrow-num">05</span> API TELEMETRY &amp; CIRCUIT BREAKER</p>
+    <h1>SynovAI traffic</h1>
+  </div>
+  <div class="inline">
+    <span id="live-indicator" class="pill done"><span class="led" aria-hidden="true"></span>LIVE · 5s</span>
+    <button type="button" id="toggle-feed" class="btn-sm" onclick="toggleFeed()">Pause feed</button>
+    <a class="btn secondary" href="/admin/traffic.csv?scope={{ scope }}">Download CSV</a>
+  </div>
+</div>
+
+{% if t.pause_reason %}
+<div class="msg bad"><strong>OUTBOUND LIVE TRAFFIC BLOCKED:</strong> {{ t.pause_reason }}</div>
+{% endif %}
+
+<div class="telemetry-strip" aria-label="Live SynovAI request counts">
+  <div class="telemetry-cell">
+    <span class="telemetry-label">Live · 1 min</span>
+    <span class="telemetry-value" id="m-1m">{{ t.live_stats.last_1m }}</span>
+  </div>
+  <div class="telemetry-cell">
+    <span class="telemetry-label">Live · 1 hr</span>
+    <span class="telemetry-value" id="m-1h">{{ t.live_stats.last_1h }}</span>
+  </div>
+  <div class="telemetry-cell">
+    <span class="telemetry-label">Live · 24 hr{% if t.daily_limit %} / {{ t.daily_limit }}{% endif %}</span>
+    <span class="telemetry-value" id="m-24h">{{ t.live_stats.last_24h }}</span>
+  </div>
+  <div class="telemetry-cell">
+    <span class="telemetry-label">Jobs sent (24h)</span>
+    <span class="telemetry-value" id="m-exec">{{ t.live_stats.executes_24h }}</span>
+  </div>
+  <div class="telemetry-cell{% if t.live_stats.errors_24h %} has-alert{% endif %}" id="cell-err">
+    <span class="telemetry-label">Errors (24h)</span>
+    <span class="telemetry-value" id="m-err">{{ t.live_stats.errors_24h }}</span>
+  </div>
+</div>
+
+<div class="split-7-5">
+  <section class="danger-zone">
+    <div class="section-block">
+      <p class="eyebrow">EMERGENCY KILL SWITCH</p>
+      <h2>Outbound live SynovAI traffic: {% if t.synovai_paused %}<span class="status-closed">PAUSED</span>{% else %}<span class="status-open">ACTIVE</span>{% endif %}</h2>
+      <p class="muted small">Hard block enforced inside the SynovAI HTTP client. When paused, <strong>zero</strong> live requests leave this server — blocking student pre-checks, job submissions, background polling, and manual admin checks.</p>
+      <form method="post" action="/admin/synovai-pause" class="mt-3">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="next_url" value="/admin/traffic">
+        {% if t.synovai_paused %}
+        <input type="hidden" name="paused" value="0">
+        <button>Resume live SynovAI traffic</button>
+        {% else %}
+        <input type="hidden" name="paused" value="1">
+        <button class="danger">STOP ALL SYNOVAI TRAFFIC</button>
+        {% endif %}
+      </form>
+    </div>
+
+    <div class="section-block">
+      <p class="eyebrow">BACKGROUND POLLER</p>
+      <h2>Automatic polling: {% if t.poller_paused %}<span class="status-closed">PAUSED</span>{% else %}<span class="status-open">RUNNING</span>{% endif %}</h2>
+      <p class="muted small">Pausing automatic polling stops background 30s job checks and 5m approval checks while still allowing students to submit and admins to click <em>Check run status now</em>.</p>
+      <form method="post" action="/admin/poller-pause" class="mt-3">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        {% if t.poller_paused %}
+        <input type="hidden" name="paused" value="0">
+        <button class="secondary">Resume background polling</button>
+        {% else %}
+        <input type="hidden" name="paused" value="1">
+        <button class="secondary">Pause background polling only</button>
+        {% endif %}
+      </form>
+    </div>
+
+    <div class="section-block">
+      <p class="eyebrow">AUTOMATIC CIRCUIT BREAKER</p>
+      <h2>24-hour live call cap</h2>
+      <p class="muted small">Automatically blocks live SynovAI calls if total live requests in the rolling 24-hour window reach this number. Set <code>0</code> for unlimited.</p>
+      <form method="post" action="/admin/traffic-limit" class="inline mt-3">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input class="input-sm mono" type="text" name="daily_limit" value="{{ t.daily_limit }}" placeholder="0 = unlimited" aria-label="24-hour live call cap">
+        <button class="secondary">Save cap</button>
+      </form>
+    </div>
+  </section>
+
+  <div>
+    <section class="panel">
+      <div class="panel-head">
+        <h2>24h breakdown by source</h2>
+        <span class="mono small muted">{{ scope | upper }}</span>
+      </div>
+      <table>
+        <tbody id="source-body">
+        {% for src, cnt in t.stats.by_source_24h.items() %}
+        <tr><th><code>{{ src }}</code></th><td class="num"><strong>{{ cnt }}</strong></td></tr>
+        {% else %}
+        <tr><td colspan="2" class="muted small">No calls in the last 24 hours.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      <p class="muted small mt-3">Rate budget: <span class="num" id="m-budget">{{ t.calls_available }} / {{ t.calls_per_min }}</span> calls available this minute (poller reserve {{ t.reserve }}).</p>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>CLI real-time stream</h2>
+        <span class="mono small muted">RAILWAY</span>
+      </div>
+      <p class="muted small">Every outbound SynovAI request emits a structured <code>SYNOVAI_CALL</code> log line. Stream live in your terminal:</p>
+      <pre class="transcript">railway logs --follow | grep SYNOVAI_CALL</pre>
+    </section>
+  </div>
+</div>
+
+<section class="panel panel-flush mt-5">
+  <div class="panel-bar">
+    <div>
+      <p class="eyebrow eyebrow-tight">REQUEST FEED</p>
+      <h2>Recent SynovAI calls (<span id="m-rows">{{ t.recent|length }}</span>)</h2>
+    </div>
+    <div class="inline">
+      <a class="btn-sm" href="/admin/traffic?scope=live"{% if scope == 'live' %} aria-current="page"{% endif %}>Live only</a>
+      <a class="btn-sm" href="/admin/traffic?scope=all"{% if scope == 'all' %} aria-current="page"{% endif %}>All (incl. mock)</a>
+    </div>
+  </div>
+  <div class="scroll">
+    <table class="list">
+      <thead>
+        <tr><th>When (UTC)</th><th>Mode</th><th>Source</th><th>Request</th><th>Actor</th><th>Status</th><th>Latency</th><th>Detail</th></tr>
+      </thead>
+      <tbody id="traffic-body">
+      {% for r in t.recent %}
+      <tr>
+        <td class="mono small muted">{{ r.at | replace('T',' ') | replace('Z','') }}</td>
+        <td><span class="pill {{ 'done' if r.run_mode == 'live' else '' }}">{{ r.run_mode }}</span></td>
+        <td><code>{{ r.source }}</code></td>
+        <td class="mono small"><strong>{{ r.method }}</strong> {{ r.path }}</td>
+        <td class="mono small">{{ r.actor or '—' }}</td>
+        <td><span class="pill {{ 'done' if r.ok else 'failed' }}">{{ r.status_code or 'BLOCK' }}</span></td>
+        <td class="num muted">{{ r.duration_ms }}ms</td>
+        <td class="mono small muted">{{ r.detail or '—' }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="8" class="muted">No SynovAI requests logged yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<script>
+var feedLive = true;
+var scope = "{{ scope }}";
+function toggleFeed(){
+  feedLive = !feedLive;
+  document.getElementById("toggle-feed").textContent = feedLive ? "Pause feed" : "Resume feed";
+  var ind = document.getElementById("live-indicator");
+  ind.textContent = feedLive ? "LIVE · 5s" : "FEED PAUSED";
+  ind.className = feedLive ? "pill done" : "pill";
+}
+function cell(text, cls){
+  var td = document.createElement("td");
+  if(cls) td.className = cls;
+  td.textContent = text;
+  return td;
+}
+function refreshTraffic(){
+  if(!feedLive) return;
+  fetch("/admin/traffic.json?scope=" + encodeURIComponent(scope), {credentials: "same-origin"})
+    .then(function(r){ return r.ok ? r.json() : null; })
+    .then(function(d){
+      if(!d) return;
+      document.getElementById("m-1m").textContent = d.live_stats.last_1m;
+      document.getElementById("m-1h").textContent = d.live_stats.last_1h;
+      document.getElementById("m-24h").textContent = d.live_stats.last_24h;
+      document.getElementById("m-exec").textContent = d.live_stats.executes_24h;
+      document.getElementById("m-err").textContent = d.live_stats.errors_24h;
+      document.getElementById("cell-err").className = d.live_stats.errors_24h ? "telemetry-cell has-alert" : "telemetry-cell";
+      document.getElementById("m-budget").textContent = d.calls_available + " / " + d.calls_per_min;
+      document.getElementById("m-rows").textContent = d.recent.length;
+
+      var sb = document.getElementById("source-body");
+      sb.innerHTML = "";
+      var entries = Object.entries(d.stats.by_source_24h || {});
+      if(!entries.length){
+        var tr0 = document.createElement("tr");
+        var td0 = cell("No calls in the last 24 hours.", "muted small");
+        td0.colSpan = 2; tr0.appendChild(td0); sb.appendChild(tr0);
+      } else {
+        entries.forEach(function(pair){
+          var tr = document.createElement("tr");
+          var th = document.createElement("th");
+          var code = document.createElement("code"); code.textContent = pair[0]; th.appendChild(code);
+          var td = document.createElement("td"); td.className = "num";
+          var b = document.createElement("strong"); b.textContent = pair[1]; td.appendChild(b);
+          tr.appendChild(th); tr.appendChild(td); sb.appendChild(tr);
+        });
+      }
+
+      var tb = document.getElementById("traffic-body");
+      tb.innerHTML = "";
+      if(!d.recent.length){
+        var trE = document.createElement("tr");
+        var tdE = cell("No SynovAI requests logged yet.", "muted");
+        tdE.colSpan = 8; trE.appendChild(tdE); tb.appendChild(trE);
+        return;
+      }
+      d.recent.forEach(function(r){
+        var tr = document.createElement("tr");
+        tr.appendChild(cell((r.at || "").replace("T", " ").replace("Z", ""), "mono small muted"));
+        var tdM = document.createElement("td");
+        var pM = document.createElement("span"); pM.className = r.run_mode === "live" ? "pill done" : "pill"; pM.textContent = r.run_mode; tdM.appendChild(pM);
+        tr.appendChild(tdM);
+        var tdS = document.createElement("td");
+        var cS = document.createElement("code"); cS.textContent = r.source; tdS.appendChild(cS);
+        tr.appendChild(tdS);
+        tr.appendChild(cell(r.method + " " + r.path, "mono small"));
+        tr.appendChild(cell(r.actor || "—", "mono small"));
+        var tdSt = document.createElement("td");
+        var pSt = document.createElement("span"); pSt.className = r.ok ? "pill done" : "pill failed"; pSt.textContent = r.status_code || "BLOCK"; tdSt.appendChild(pSt);
+        tr.appendChild(tdSt);
+        tr.appendChild(cell(r.duration_ms + "ms", "num muted"));
+        tr.appendChild(cell(r.detail || "—", "mono small muted"));
+        tb.appendChild(tr);
+      });
+    }).catch(function(){});
+}
+setInterval(refreshTraffic, 5000);
+</script>
+{% endblock %}

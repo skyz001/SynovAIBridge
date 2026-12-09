@@ -47,7 +47,8 @@ STATUS_LABELS = {
 
 # What happens to a draft when POST /execute fails with this code.
 RETRY_CODES = {"class_busy", "engine_busy", "rate_limit_exceeded", "bridge_busy", "models_unavailable",
-               "submit_failed", "class_project_required", "lengths_not_allowed"}
+               "submit_failed", "class_project_required", "lengths_not_allowed",
+               "synovai_paused", "synovai_daily_limit"}
 STUDENT_HINTS = {
     "student_not_enrolled": "Your email isn't enrolled in the SynovAI class. Ask your instructor to add you.",
     "project_closed": "The project isn't open for runs right now.",
@@ -60,6 +61,8 @@ STUDENT_HINTS = {
     "addon_inactive": "The SynovAI class add-on is switched off or outside its dates. Tell your instructor.",
     "key_inactive": "The bridge's SynovAI access is not active. Tell your instructor.",
     "class_key_scope": "The bridge's SynovAI access is misconfigured. Tell your instructor.",
+    "synovai_paused": "SynovAI requests are temporarily paused by the instructor. Please check back shortly.",
+    "synovai_daily_limit": "The class's daily SynovAI request safety cap has been reached. Tell your instructor.",
 }
 
 
@@ -223,7 +226,7 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
         mode = bridge.mode
         tool = _run_tool(panel.get("run_tool"))
         try:
-            pre = await bridge.client_for(mode).get_projects(email)
+            pre = await bridge.client_for(mode).get_projects(email, source="submit_precheck")
         except SynovAIError as exc:
             return fail([STUDENT_HINTS.get(exc.code, exc.message)])
         errors, warnings, projects = check_precheck(pre, panel["current_group"], sub.route_steps,
@@ -299,6 +302,7 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
                 name=sub["molecule_name"], smiles=sub["canonical_smiles"] or sub["smiles"],
                 num_steps=None if tool == "super_sample" else steps_to_store,
                 tool=tool, lengths=selected_lengths if tool == "super_sample" else None,
+                source="submit_execute",
             )
         except SynovAIError as exc:
             log.info("submit %s refused: %s", sub_id, exc.code)

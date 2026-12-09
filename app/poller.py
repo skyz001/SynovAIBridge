@@ -74,18 +74,27 @@ def _mode(sub: dict) -> str:
 
 
 async def poll_once(store: Store, bridge, job_every: float, approval_every: float,
-                    status: Optional[PollerStatus] = None) -> int:
+                    status: Optional[PollerStatus] = None, *, respect_pause: bool = True) -> int:
     """Check due jobs and approvals. Each submission is checked with the client for the mode it was
     made in (simulated or real SynovAI), so switching modes never sends a test job to SynovAI."""
     calls = 0
     had_error = False
+    if respect_pause and store.setting("poller_paused") == "1":
+        if status is not None:
+            status.last_check_at = time.time()
+            status.last_calls = 0
+        return 0
+    live_blocked = bool(bridge.live_pause_reason()) if hasattr(bridge, "live_pause_reason") else False
     now = time.time()
     for sub in store.due_job_polls(now - job_every):
-        client = bridge.client_for(_mode(sub))
+        mode = _mode(sub)
+        if mode == "live" and live_blocked:
+            continue
+        client = bridge.client_for(mode)
         if client is None or client.limiter.available() <= RESERVE:
             continue  # no key for real runs right now, or that client's budget is used up
         try:
-            job = await client.get_job(sub["job_id"], max_wait=0)
+            job = await client.get_job(sub["job_id"], max_wait=0, source="poller_job", actor=sub["sso_email"])
             calls += 1
             apply_job(store, sub, job)
         except SynovAIError as exc:
@@ -101,12 +110,14 @@ async def poll_once(store: Store, bridge, job_every: float, approval_every: floa
                              error_text="SynovAI no longer knows this job.", finished_at=now_iso())
     for sub in store.due_approval_checks(now - approval_every):
         mode = _mode(sub)
+        if mode == "live" and live_blocked:
+            continue
         client = bridge.client_for(mode)
         if client is None or client.limiter.available() <= RESERVE:
             continue
         email = sub["sso_email"]
         try:
-            data = await client.get_projects(email, max_wait=0)
+            data = await client.get_projects(email, max_wait=0, source="poller_approval")
             calls += 1
         except SynovAIError as exc:
             calls += 1

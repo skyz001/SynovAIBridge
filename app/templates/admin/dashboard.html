@@ -13,6 +13,10 @@
   </div>
 </div>
 
+{% if live_pause_reason %}
+<div class="msg bad"><strong>SynovAI outbound traffic is blocked:</strong> {{ live_pause_reason[1] }} <a href="/admin/traffic">Open traffic controls</a></div>
+{% endif %}
+
 {% if not settings.db_persistent %}
 <div class="msg bad"><strong>Submissions will be erased on the next deploy.</strong> The database isn't on a Railway volume. In Railway, right-click the service → Attach Volume, mount path <code>/data</code>, then redeploy. The bridge finds the volume by itself.</div>
 {% endif %}
@@ -175,13 +179,27 @@
         <tr><th>Run method</th><td>{{ tool_labels.get(panel.run_tool, panel.run_tool) }} (<code>{{ panel.run_tool }}</code>) <a href="#run-tool">change</a></td></tr>
         <tr><th>Sign-in</th><td>{% if settings.sso_mode == 'oidc' %}Huntington SSO{% elif settings.sso_mode == 'codes' %}Student access codes (<a href="/admin/codes">{{ access_code_count }} active</a>){% else %}Test sign-in{% endif %}</td></tr>
         <tr><th>Calls left this minute</th><td><span class="num"><strong>{{ calls_available }}</strong> / {{ calls_per_min }}</span> <span class="muted small">(reserve {{ reserve }})</span><div class="meter"><div class="meter-fill" style="width:{{ pct }}%"></div></div></td></tr>
-        <tr><th>Background poller</th><td>{% if poller_info.last_check_ago %}<span class="status-open">{{ 'Running' if poller_info.running else 'Last checked' }}</span> · <span class="mono small">{{ poller_info.last_check_ago }}</span>{% if poller_info.last_calls %} ({{ poller_info.last_calls }} call{{ '' if poller_info.last_calls == 1 else 's' }}){% endif %}{% elif poller_info.running %}<span class="status-open">Running</span> · awaiting first tick{% else %}<span class="muted">Not started</span>{% endif %}{% if poller_info.last_error %}<br><span class="status-closed small">Last error ({{ poller_info.last_error_ago }}): {{ poller_info.last_error }}</span>{% endif %}</td></tr>
+        <tr><th>Live traffic (1h / 24h)</th><td><span class="num"><strong>{{ traffic_stats.last_1h }}</strong> / <strong>{{ traffic_stats.last_24h }}</strong></span> <span class="muted small">({{ traffic_stats.executes_24h }} job(s) · <a href="/admin/traffic">live monitor</a>)</span></td></tr>
+        <tr><th>Background poller</th><td>{% if panel.poller_paused == '1' %}<span class="status-closed">Paused</span> · <a href="/admin/traffic">resume</a>{% elif poller_info.last_check_ago %}<span class="status-open">{{ 'Running' if poller_info.running else 'Last checked' }}</span> · <span class="mono small">{{ poller_info.last_check_ago }}</span>{% if poller_info.last_calls %} ({{ poller_info.last_calls }} call{{ '' if poller_info.last_calls == 1 else 's' }}){% endif %}{% elif poller_info.running %}<span class="status-open">Running</span> · awaiting first tick{% else %}<span class="muted">Not started</span>{% endif %}{% if poller_info.last_error %}<br><span class="status-closed small">Last error ({{ poller_info.last_error_ago }}): {{ poller_info.last_error }}</span>{% endif %}</td></tr>
         <tr><th>Database</th><td>{% if settings.db_persistent %}Kept across deploys{% else %}<span class="status-closed">Erased on each deploy</span>{% endif %}</td></tr>
       </table>
-      <form method="post" action="/admin/poll-now" class="mt-4">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button class="secondary">Check run status and approvals now</button>
-      </form>
+      <div class="inline mt-4">
+        <form method="post" action="/admin/poll-now">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="secondary">Check run status now</button>
+        </form>
+        <form method="post" action="/admin/synovai-pause">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="next_url" value="/admin">
+          {% if panel.synovai_paused == '1' %}
+          <input type="hidden" name="paused" value="0">
+          <button>Resume SynovAI traffic</button>
+          {% else %}
+          <input type="hidden" name="paused" value="1">
+          <button class="danger">Emergency pause SynovAI</button>
+          {% endif %}
+        </form>
+      </div>
     </div>
   </section>
 

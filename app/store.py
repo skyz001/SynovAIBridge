@@ -73,6 +73,22 @@ CREATE TABLE IF NOT EXISTS access_codes (
     created_by   TEXT NOT NULL,
     last_used_at TEXT
 );
+-- Outbound SynovAI API traffic log (never stores API keys or full response bodies).
+CREATE TABLE IF NOT EXISTS synovai_requests (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    at          TEXT NOT NULL,
+    ts          REAL NOT NULL,
+    run_mode    TEXT NOT NULL,
+    source      TEXT NOT NULL,
+    method      TEXT NOT NULL,
+    path        TEXT NOT NULL,
+    actor       TEXT NOT NULL DEFAULT '',
+    status_code INTEGER NOT NULL DEFAULT 0,
+    ok          INTEGER NOT NULL DEFAULT 0,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    detail      TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS ix_synreq_ts ON synovai_requests(ts);
 """
 
 # Columns added after the first release. Added on start-up if an older database lacks them.
@@ -97,6 +113,9 @@ DEFAULT_SETTINGS = {
     "pilot_emails": "",           # publish mode + test sign-in: who may sign in (besides admins)
     "run_tool": "super_sample",   # super_sample | predict_route: SynovAI /execute tool
     "super_sample_lengths": "",   # comma-separated lengths for super_sample; "" = all class-allowed lengths
+    "synovai_paused": "0",        # "1" = emergency kill switch: blocks ALL outbound live SynovAI calls
+    "poller_paused": "0",         # "1" = pause background job/approval polling only
+    "synovai_daily_limit": "0",   # max live SynovAI calls per 24h ("0" = unlimited)
 }
 
 # Filter shortcuts in the control panel.
@@ -238,6 +257,55 @@ class Store:
 
     def delete_access_code(self, email: str) -> int:
         return self._exec("DELETE FROM access_codes WHERE email=?", (email.strip().lower(),)).rowcount
+
+    # ------------------------------------------------------------ SynovAI traffic monitor
+    def log_synovai_request(self, *, run_mode: str, source: str, method: str, path: str,
+                            actor: str = "", status_code: int = 0, ok: bool = True,
+                            duration_ms: int = 0, detail: str = "", ts: Optional[float] = None) -> None:
+        now = ts if ts is not None else datetime.now(timezone.utc).timestamp()
+        self._exec(
+            "INSERT INTO synovai_requests (at, ts, run_mode, source, method, path, actor, status_code, ok, duration_ms, detail) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (now_iso(), now, run_mode, source[:40], method[:10], path[:120], (actor or "")[:120],
+             int(status_code), 1 if ok else 0, int(duration_ms), (detail or "")[:200]),
+        )
+        # Keep table bounded to the latest 10,000 rows so disk stays compact over a semester.
+        self._exec("DELETE FROM synovai_requests WHERE id <= (SELECT MAX(id) - 10000 FROM synovai_requests)")
+
+    def count_live_calls_since(self, since_ts: float) -> int:
+        return self._exec(
+            "SELECT COUNT(*) FROM synovai_requests WHERE run_mode='live' AND ts >= ? AND detail != 'blocked_paused' AND detail != 'blocked_daily_limit'",
+            (since_ts,),
+        ).fetchone()[0]
+
+    def recent_synovai_requests(self, limit: int = 150, live_only: bool = False) -> list[dict]:
+        if live_only:
+            rows = self._exec(
+                "SELECT * FROM synovai_requests WHERE run_mode='live' ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
+        else:
+            rows = self._exec("SELECT * FROM synovai_requests ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def synovai_traffic_stats(self, live_only: bool = True, now_ts: Optional[float] = None) -> dict:
+        now = now_ts if now_ts is not None else datetime.now(timezone.utc).timestamp()
+        mode_sql = " AND run_mode='live'" if live_only else ""
+        counted = " AND detail NOT IN ('blocked_paused','blocked_daily_limit')"
+        def _count(since: float, extra: str = "") -> int:
+            return self._exec(f"SELECT COUNT(*) FROM synovai_requests WHERE ts >= ?{mode_sql}{extra}", (since,)).fetchone()[0]
+        by_src_rows = self._exec(
+            f"SELECT source, COUNT(*) AS n FROM synovai_requests WHERE ts >= ?{mode_sql}{counted} GROUP BY source ORDER BY n DESC",
+            (now - 86400,),
+        ).fetchall()
+        return {
+            "last_1m": _count(now - 60, counted),
+            "last_1h": _count(now - 3600, counted),
+            "last_24h": _count(now - 86400, counted),
+            "executes_24h": _count(now - 86400, counted + " AND method='POST' AND path='/execute'"),
+            "errors_24h": _count(now - 86400, " AND ok=0"),
+            "total": self._exec(f"SELECT COUNT(*) FROM synovai_requests WHERE 1=1{mode_sql}{counted}").fetchone()[0],
+            "by_source_24h": {r["source"]: r["n"] for r in by_src_rows},
+        }
 
     def count_active(self, run_mode: str) -> int:
         return self._exec("SELECT COUNT(*) FROM submissions WHERE status IN ('submitting','queued','running') "

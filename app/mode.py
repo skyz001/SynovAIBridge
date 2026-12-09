@@ -18,6 +18,7 @@ and real runs against SynovAI, whatever the current mode, so switching never mix
 from __future__ import annotations
 
 import logging
+import time
 from typing import Optional
 
 from .config import Settings
@@ -40,7 +41,8 @@ class Bridge:
         self.store = store
         self.mock_backend = mock_backend
         self._clients: dict[str, SynovAIClient] = {
-            "mock": SynovAIClient(mock_backend, RateLimiter(settings.synovai_calls_per_min))}
+            "mock": SynovAIClient(mock_backend, RateLimiter(settings.synovai_calls_per_min),
+                                  mode="mock", on_call=store.log_synovai_request)}
         self._live_key: Optional[str] = None  # the key the live client was built with
         # One limiter for SynovAI across key changes: the 60/min limit belongs to the class.
         self._live_limiter = RateLimiter(settings.synovai_calls_per_min)
@@ -114,6 +116,21 @@ class Bridge:
         self.store.set_setting("synovai_mode", mode)
         self.store.set_setting("mode_changed_at", now_iso())
 
+    # ------------------------------------------------------------ emergency pause & cap
+    def live_pause_reason(self) -> Optional[tuple[str, str]]:
+        """Non-None when outbound live SynovAI traffic is blocked (kill switch or 24h cap)."""
+        if self.store.setting("synovai_paused") == "1":
+            return ("synovai_paused",
+                    "All SynovAI traffic is paused by the instructor. Nothing was sent.")
+        raw_cap = self.store.setting("synovai_daily_limit")
+        if raw_cap.isdigit() and int(raw_cap) > 0:
+            cap = int(raw_cap)
+            used = self.store.count_live_calls_since(time.time() - 86400)
+            if used >= cap:
+                return ("synovai_daily_limit",
+                        f"Daily live SynovAI request cap ({cap}/24h) has been reached. Ask your instructor.")
+        return None
+
     # ------------------------------------------------------------ clients
     def client_for(self, mode: Optional[str]) -> Optional[SynovAIClient]:
         """Client for runs made in `mode` (None/'' = rows from before modes were recorded = test)."""
@@ -126,7 +143,11 @@ class Bridge:
             old = self._clients.pop("live", None)
             if old:
                 self._retired.append(old)  # closed on shutdown; a request may still be using it
-            self._clients["live"] = SynovAIClient(self._make_live(key), self._live_limiter)
+            self._clients["live"] = SynovAIClient(
+                self._make_live(key), self._live_limiter,
+                mode="live", on_call=self.store.log_synovai_request,
+                pause_check=self.live_pause_reason,
+            )
             self._live_key = key
         return self._clients["live"]
 

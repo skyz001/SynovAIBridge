@@ -112,45 +112,86 @@ class LiveBackend:
 
 # ---------------------------------------------------------------- client
 class SynovAIClient:
-    def __init__(self, backend, limiter: RateLimiter):
+    def __init__(self, backend, limiter: RateLimiter, *, mode: str = "live",
+                 on_call=None, pause_check=None):
         self.backend = backend
         self.limiter = limiter
+        self.mode = mode
+        self._on_call = on_call
+        self._pause_check = pause_check
+
+    def _record(self, *, source: str, method: str, path: str, actor: str,
+                status_code: int, ok: bool, duration_ms: int, detail: str = "") -> None:
+        log.info("SYNOVAI_CALL mode=%s source=%s method=%s path=%s status=%s ok=%s ms=%d actor=%s detail=%s",
+                 self.mode, source, method, path, status_code, ok, duration_ms, actor or "-", detail or "-")
+        if self._on_call is not None:
+            try:
+                self._on_call(run_mode=self.mode, source=source, method=method, path=path,
+                              actor=actor, status_code=status_code, ok=ok,
+                              duration_ms=duration_ms, detail=detail)
+            except Exception:
+                log.exception("failed to record SynovAI traffic row")
 
     async def _call(self, method: str, path: str, *, params=None, json=None,
-                    max_wait: float = 15.0, retries: int = 2) -> dict:
+                    max_wait: float = 15.0, retries: int = 2,
+                    source: str = "unknown", actor: str = "") -> dict:
+        clean_path = path.split("?")[0]
         for attempt in itertools.count():
+            if self._pause_check is not None:
+                blocked = self._pause_check()
+                if blocked:
+                    bcode, bmsg = blocked
+                    tag = "blocked_paused" if bcode == "synovai_paused" else "blocked_daily_limit"
+                    self._record(source=source, method=method, path=clean_path, actor=actor,
+                                 status_code=0, ok=False, duration_ms=0, detail=tag)
+                    raise SynovAIError(bcode, bmsg)
             await self.limiter.acquire(max_wait)
+            t0 = time.monotonic()
             try:
                 resp = await self.backend.request(method, path, params=params, json=json)
             except httpx.HTTPError as exc:
+                ms = int((time.monotonic() - t0) * 1000)
+                self._record(source=source, method=method, path=clean_path, actor=actor,
+                             status_code=0, ok=False, duration_ms=ms, detail=type(exc).__name__)
                 # For POST /execute we can't know whether it ran, so never retry automatically.
                 raise SynovAIError("network_error", f"Couldn't reach SynovAI ({type(exc).__name__}).") from exc
 
+            ms = int((time.monotonic() - t0) * 1000)
             body = resp.body if isinstance(resp.body, dict) else {}
             code = body.get("code")
             if resp.status == 429 or code in RETRYABLE_429:
                 ra = _retry_after(resp.headers)
                 self.limiter.block_for(ra)
+                self._record(source=source, method=method, path=clean_path, actor=actor,
+                             status_code=resp.status, ok=False, duration_ms=ms, detail=str(code or "429"))
                 if attempt < retries and ra <= max_wait:
-                    log.info("SynovAI %s; retrying %s %s in %.0fs", code, method, path.split("?")[0], ra)
+                    log.info("SynovAI %s; retrying %s %s in %.0fs", code, method, clean_path, ra)
                     await asyncio.sleep(ra)
                     continue
                 raise SynovAIError(code or "rate_limit_exceeded",
                                    body.get("error") or "SynovAI is busy. Please try again shortly.",
                                    resp.status, retry_after=ra, body=body)
             if resp.status >= 400 or (code and body.get("status") != "success" and body.get("status") != "accepted"):
-                raise SynovAIError(code or f"http_{resp.status}",
+                err_code = str(code or f"http_{resp.status}")
+                self._record(source=source, method=method, path=clean_path, actor=actor,
+                             status_code=resp.status, ok=False, duration_ms=ms, detail=err_code)
+                raise SynovAIError(err_code,
                                    body.get("error") or f"SynovAI returned HTTP {resp.status}.",
                                    resp.status, body=body)
+            ok_detail = str(body.get("status") or "")
+            self._record(source=source, method=method, path=clean_path, actor=actor,
+                         status_code=resp.status, ok=True, duration_ms=ms, detail=ok_detail)
             return body
         raise AssertionError("unreachable")
 
-    async def get_projects(self, email: str, max_wait: float = 15.0) -> dict:
-        return await self._call("GET", "/class/projects", params={"on_behalf_of": email}, max_wait=max_wait)
+    async def get_projects(self, email: str, max_wait: float = 15.0, *, source: str = "get_projects") -> dict:
+        return await self._call("GET", "/class/projects", params={"on_behalf_of": email},
+                                max_wait=max_wait, source=source, actor=email)
 
     async def execute(self, *, email: str, class_project: Optional[str], name: str,
                       smiles: str, num_steps: Optional[int] = None,
-                      tool: str = "predict_route", lengths: Optional[list[int]] = None) -> dict:
+                      tool: str = "predict_route", lengths: Optional[list[int]] = None,
+                      source: str = "submit_execute") -> dict:
         if tool == "super_sample":
             params: dict[str, Any] = {"smiles": smiles}
             if lengths:
@@ -165,10 +206,13 @@ class SynovAIClient:
         }
         if class_project:
             payload["class_project"] = class_project
-        return await self._call("POST", "/execute", json=payload, max_wait=20.0)
+        return await self._call("POST", "/execute", json=payload, max_wait=20.0,
+                                source=source, actor=email)
 
-    async def get_job(self, job_id: str, max_wait: float = 15.0) -> dict:
-        return await self._call("GET", f"/jobs/{job_id}", max_wait=max_wait, retries=0)
+    async def get_job(self, job_id: str, max_wait: float = 15.0, *,
+                      source: str = "get_job", actor: str = "") -> dict:
+        return await self._call("GET", f"/jobs/{job_id}", max_wait=max_wait, retries=0,
+                                source=source, actor=actor)
 
     async def aclose(self) -> None:
         if hasattr(self.backend, "aclose"):
