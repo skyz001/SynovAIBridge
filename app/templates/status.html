@@ -13,7 +13,8 @@
 <div class="card">
   <table>
     <tr><th>SMILES</th><td class="mono">{{ sub.canonical_smiles }}</td></tr>
-    <tr><th>Route length</th><td>{{ sub.route_steps }} steps</td></tr>
+    <tr><th>Run method</th><td>{{ tool_labels.get(sub.run_tool or 'predict_route', sub.run_tool or 'predict_route') }}</td></tr>
+    {% if (sub.run_tool or 'predict_route') == 'super_sample' and sub.lengths %}<tr><th>Lengths swept</th><td>{{ sub.lengths.split(',') | join(', ') }} steps</td></tr>{% else %}<tr><th>Route length</th><td>{{ sub.route_steps }} steps</td></tr>{% endif %}
     <tr><th>Project</th><td>{{ sub.project_title or '' }}</td></tr>
     <tr><th>Group</th><td>{{ sub.synovai_group or sub.bridge_group or sub.block_group }}</td></tr>
     <tr><th>Submitted</th><td>{{ sub.submitted_at or '' }}</td></tr>

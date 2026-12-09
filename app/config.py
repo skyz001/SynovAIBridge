@@ -48,6 +48,7 @@ class Settings:
     mock_job_seconds: int = 60
     mock_allowed_lengths: list[int] = field(default_factory=lambda: [2, 4, 7])
     mock_runs_per_student: int = 2
+    mock_super_sample_per_student: int = 1
 
     def validate(self) -> None:
         if self.synovai_mode not in ("mock", "live"):
@@ -126,6 +127,7 @@ def load_settings(env_file: str | os.PathLike | None = None, **overrides) -> Set
         mock_job_seconds=int(e("MOCK_JOB_SECONDS", "60")),
         mock_allowed_lengths=[int(x) for x in e("MOCK_ALLOWED_LENGTHS", "2,4,7").split(",") if x.strip()],
         mock_runs_per_student=int(e("MOCK_RUNS_PER_STUDENT", "2")),
+        mock_super_sample_per_student=int(e("MOCK_SUPER_SAMPLE_PER_STUDENT", "1")),
     )
     for k, v in overrides.items():
         setattr(s, k, v)

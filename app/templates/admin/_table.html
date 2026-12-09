@@ -6,7 +6,7 @@
   <td><a href="/admin/submissions?student={{ s.sso_email | urlencode }}">{{ s.sso_email }}</a></td>
   <td>{{ group_of(s) }}</td>
   <td><a href="/admin/submissions/{{ s.id }}">{{ s.molecule_name }}</a>{% if mode == 'live' and (s.run_mode or 'mock') == 'mock' %} <span class="pill" title="Made in test mode">test</span>{% endif %}</td>
-  <td>{{ s.route_steps }}</td>
+  <td>{% if (s.run_tool or 'predict_route') == 'super_sample' %}{{ s.lengths or s.route_steps }} <span class="pill" title="SuperSample">SS</span>{% else %}{{ s.route_steps }}{% endif %}</td>
   <td>{% if s.name_check == 'match' %}<span class="pill done">match</span>{% elif s.name_check %}<span class="pill queued">{{ s.name_check }}</span>{% endif %}</td>
   <td><span class="pill {{ s.status }}">{{ labels[s.status] }}{% if s.status == 'queued' and s.queue_position %} #{{ s.queue_position }}{% endif %}</span></td>
   <td class="muted">{{ (s.submitted_at or s.created_at)[:16] | replace('T', ' ') }}</td>

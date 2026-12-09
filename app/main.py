@@ -21,7 +21,7 @@ from .config import Settings, load_settings
 from .mode import MODE_LABELS, Bridge
 from .parse import ParseError, parse_block
 from .store import Store, now_iso
-from .synovai import MockBackend, SynovAIError
+from .synovai import RUN_TOOLS, TOOL_LABELS, MockBackend, SynovAIError
 
 log = logging.getLogger("synbbaibridge")
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -49,7 +49,7 @@ STUDENT_HINTS = {
     "project_closed": "The project isn't open for runs right now.",
     "project_locked": "Your group's route has already been approved, so no more runs are needed.",
     "run_limit_reached": "You (or your group) have used all available runs.",
-    "run_type_not_allowed": "This class doesn't allow route predictions. Tell your instructor.",
+    "run_type_not_allowed": "This class doesn't allow this SynovAI run method. Tell your instructor.",
     "dangerous_target": "SynovAI's safety check refused this molecule. Choose another target with the bot.",
     "compound_blocked": "This molecule is on SynovAI's block list. Choose another target with the bot.",
     "invalid_smiles": "SynovAI couldn't read the structure. Ask the bot for a corrected block.",
@@ -67,7 +67,8 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
     # The simulator always exists: test runs made before a switch to publish mode still finish.
     mock = mock_backend or MockBackend(job_seconds=settings.mock_job_seconds,
                                        allowed_lengths=settings.mock_allowed_lengths,
-                                       runs_per_student=settings.mock_runs_per_student)
+                                       runs_per_student=settings.mock_runs_per_student,
+                                       super_sample_per_student=settings.mock_super_sample_per_student)
     bridge = Bridge(settings, store, mock, live_backend_factory)
     entra = None
     if settings.sso_mode == "oidc":
@@ -101,7 +102,8 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
     def render(request: Request, name: str, status_code: int = 200, **ctx):
         ctx.setdefault("panel", store.get_settings())
         mode = bridge.mode
-        ctx.update(mode=mode, mode_label=MODE_LABELS[mode], live_blocked=bridge.live_blocked)
+        ctx.update(mode=mode, mode_label=MODE_LABELS[mode], live_blocked=bridge.live_blocked,
+                   tool_labels=TOOL_LABELS)
         ctx.update(request=request, email=auth.current_email(request), settings=settings,
                    is_instructor=auth.is_instructor(request), labels=STATUS_LABELS,
                    csrf=auth.csrf_token(request) if auth.current_email(request) else "")
@@ -199,18 +201,19 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
             return fail(result.errors)
 
         mode = bridge.mode
+        tool = _run_tool(panel.get("run_tool"))
         try:
             pre = await bridge.client_for(mode).get_projects(email)
         except SynovAIError as exc:
             return fail([STUDENT_HINTS.get(exc.code, exc.message)])
         errors, warnings, projects = check_precheck(pre, panel["current_group"], sub.route_steps,
-                                                    panel["group_mismatch"])
+                                                    panel["group_mismatch"], tool=tool)
         if errors:
             return fail(errors)
 
         sub_id = store.create_draft(
             sso_email=email, block_email=sub.student_email, block_group=sub.group, run_mode=mode,
-            bridge_group=panel["current_group"],
+            run_tool=tool, bridge_group=panel["current_group"],
             synovai_group=(projects[0].get("group") or {}).get("name"),
             molecule_name=sub.molecule_name, smiles=sub.smiles,
             canonical_smiles=result.canonical_smiles, inchikey=result.inchikey, formula=result.formula,
@@ -228,8 +231,8 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
         return render(request, "confirm.html", **confirm_ctx(sub), error=None)
 
     @app.post("/confirm/{sub_id}", response_class=HTMLResponse)
-    async def confirm(request: Request, sub_id: int, route_steps: int = Form(...),
-                      class_project: str = Form(""), csrf: str = Form("")):
+    async def confirm(request: Request, sub_id: int, route_steps: Optional[int] = Form(None),
+                      lengths: list[int] = Form([]), class_project: str = Form(""), csrf: str = Form("")):
         sub = own(request, sub_id)
         auth.check_csrf(request, csrf)
         if sub["sso_email"] != auth.current_email(request):
@@ -245,20 +248,40 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
             return render(request, "submit.html", 409, pasted=sub["raw_block"], subs=store.for_email(sub["sso_email"]),
                           errors=["The bridge switched between test mode and publish mode after you pasted "
                                   "this block. Nothing was sent. Press Check block again to continue."])
-        if route_steps not in ctx["allowed_lengths"]:
-            return render(request, "confirm.html", 400, **ctx, error="Choose one of the allowed route lengths.")
+        tool = sub.get("run_tool") or "predict_route"
+        if tool != _run_tool(panel.get("run_tool")):
+            store.update(sub_id, status="cancelled")
+            return render(request, "submit.html", 409, pasted=sub["raw_block"], subs=store.for_email(sub["sso_email"]),
+                          errors=["The instructor changed the SynovAI run method after you pasted this block. "
+                                  "Nothing was sent. Press Check my submission again to continue."])
+        selected_lengths: list[int] = []
+        if tool == "super_sample":
+            if not lengths or any(n not in ctx["allowed_lengths"] for n in lengths):
+                return render(request, "confirm.html", 400, **ctx,
+                              error="Choose at least one allowed route length to sweep.")
+            selected_lengths = sorted(set(lengths))
+            steps_to_store = sub["route_steps"]
+        else:
+            if route_steps is None or route_steps not in ctx["allowed_lengths"]:
+                return render(request, "confirm.html", 400, **ctx, error="Choose one of the allowed route lengths.")
+            steps_to_store = route_steps
         proj = next((p for p in ctx["projects"] if p["id"] == class_project), None)
         if proj is None:
             return render(request, "confirm.html", 400, **ctx, error="Choose a project.")
         if not store.claim_for_submit(sub_id):
             return RedirectResponse(f"/status/{sub_id}", 303)
 
-        store.update(sub_id, route_steps=route_steps, class_project=proj["id"], project_title=proj.get("title"),
+        store.update(sub_id, route_steps=steps_to_store,
+                     lengths=",".join(map(str, selected_lengths)) if selected_lengths else None,
+                     class_project=proj["id"], project_title=proj.get("title"),
                      synovai_group=(proj.get("group") or {}).get("name"))
         try:
-            acc = await bridge.client_for(sub.get("run_mode")).execute(email=sub["sso_email"], class_project=proj["id"],
-                                       name=sub["molecule_name"], smiles=sub["canonical_smiles"] or sub["smiles"],
-                                       num_steps=route_steps)
+            acc = await bridge.client_for(sub.get("run_mode")).execute(
+                email=sub["sso_email"], class_project=proj["id"],
+                name=sub["molecule_name"], smiles=sub["canonical_smiles"] or sub["smiles"],
+                num_steps=None if tool == "super_sample" else steps_to_store,
+                tool=tool, lengths=selected_lengths if tool == "super_sample" else None,
+            )
         except SynovAIError as exc:
             log.info("submit %s refused: %s", sub_id, exc.code)
             if exc.code == "network_error":
@@ -337,27 +360,33 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
 
 
 # ---------------------------------------------------------------- helpers
-def open_projects(pre: dict) -> list[dict]:
+def _run_tool(val: Optional[str]) -> str:
+    return val if val in RUN_TOOLS else "predict_route"
+
+
+def open_projects(pre: dict, tool: str = "predict_route") -> list[dict]:
     return [p for p in pre.get("projects") or []
-            if (p.get("runs_left") or {}).get("predict_route") is not None]
+            if (p.get("runs_left") or {}).get(tool) is not None]
 
 
 def check_precheck(pre: dict, current_group: str, route_steps: int,
-                   mismatch: str = "warn") -> tuple[list[str], list[str], list[dict]]:
+                   mismatch: str = "warn", tool: str = "predict_route") -> tuple[list[str], list[str], list[dict]]:
     """current_group is the submitting group set in the control panel (not the block's GROUP)."""
     errors: list[str] = []
     warnings: list[str] = []
-    if "predict_route" not in (pre.get("run_types") or ["predict_route"]):
-        return ["This SynovAI class doesn't allow route predictions. Tell your instructor."], [], []
-    projs = open_projects(pre)
+    tool_name = "SuperSample runs" if tool == "super_sample" else "route predictions"
+    if tool not in (pre.get("run_types") or ["predict_route"]):
+        return [f"This SynovAI class doesn't allow {tool_name}. Tell your instructor."], [], []
+    projs = open_projects(pre, tool)
     if not projs:
-        return ["No SynovAI project is open for route predictions right now."], [], []
+        return [f"No SynovAI project is open for {tool_name} right now."], [], []
     unlocked = [p for p in projs if not (p.get("group") or {}).get("locked")]
     if not unlocked:
         return ["Your group's route has already been approved by the instructor, so no more runs are needed."], [], []
-    usable = [p for p in unlocked if (p["runs_left"]["predict_route"] or 0) > 0]
+    usable = [p for p in unlocked if (p["runs_left"].get(tool) or 0) > 0]
     if not usable:
-        return ["You (or your group) have no route-prediction runs left."], [], []
+        run_label = "SuperSample" if tool == "super_sample" else "route-prediction"
+        return [f"You (or your group) have no {run_label} runs left."], [], []
     syn_group = (usable[0].get("group") or {}).get("name") or ""
     if syn_group and current_group and _norm(syn_group) != _norm(current_group):
         if mismatch == "block":
@@ -366,7 +395,7 @@ def check_precheck(pre: dict, current_group: str, route_steps: int,
         warnings.append(f"The class is submitting for {current_group}, but SynovAI has you in {syn_group}. "
                         f"SynovAI files the run under {syn_group}. Tell your instructor if that looks wrong.")
     allowed = pre.get("allowed_lengths") or list(range(2, 9))
-    if route_steps not in allowed:
+    if tool != "super_sample" and route_steps not in allowed:
         warnings.append(f"Route length {route_steps} isn't allowed in this class. Pick one of "
                         f"{', '.join(map(str, allowed))} below.")
     return errors, warnings, usable
@@ -374,12 +403,14 @@ def check_precheck(pre: dict, current_group: str, route_steps: int,
 
 def confirm_ctx(sub: dict) -> dict:
     pre = json.loads(sub["precheck"] or "{}")
+    tool = sub.get("run_tool") or "predict_route"
     allowed = pre.get("allowed_lengths") or list(range(2, 9))
     # Group is not re-checked here; the paste step already applied the panel's group rule.
-    _, _, projects = check_precheck(pre, "", sub["route_steps"])
+    _, _, projects = check_precheck(pre, "", sub["route_steps"], tool=tool)
     default_steps = sub["route_steps"] if sub["route_steps"] in allowed else min(allowed, key=lambda n: abs(n - sub["route_steps"]))
     return dict(sub=sub, svg=_svg(sub), allowed_lengths=allowed, projects=projects,
-                default_steps=default_steps, class_name=(pre.get("class") or {}).get("name", ""),
+                default_steps=default_steps, run_tool=tool,
+                class_name=(pre.get("class") or {}).get("name", ""),
                 warnings=[w for w in (sub["warnings"] or "").split("\n") if w])
 
 

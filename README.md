@@ -1,6 +1,6 @@
 # SynBBAIbridge server (test build)
 
-FastAPI + RDKit + SQLite. Students sign in, paste the BoodleBox submission block, confirm, and the server submits a `predict_route` run to SynovAI with the class key and tracks its status.
+FastAPI + RDKit + SQLite. Students sign in, paste the BoodleBox submission block, confirm, and the server submits a `super_sample` or `predict_route` run to SynovAI with the class key and tracks its status.
 
 **Test mode is the default** (switch to publish mode in the control panel): a type-your-email sign-in (`SSO_MODE=dev`) and simulated SynovAI runs, so the bridge isn't connected to SynovAI yet (`SYNOVAI_MODE=mock`). No key or SSO needed.
 

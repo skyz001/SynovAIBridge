@@ -35,6 +35,7 @@ def env2(settings):
 
     app = create_app(settings, mock_backend=mock, name_resolver=rdkit_resolver(NAMES), start_poller=False,
                      live_backend_factory=factory)
+    app.state.store.set_setting("run_tool", "predict_route")
     with TestClient(app, follow_redirects=True) as c:
         yield c, app, mock, real, keys, clock
 

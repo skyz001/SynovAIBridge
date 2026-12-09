@@ -199,7 +199,26 @@ def test_old_database_is_migrated(tmp_path):
     con.close()
     st = Store(path)
     cols = {r[1] for r in st._exec("PRAGMA table_info(submissions)")}
-    assert {"bridge_group", "admin_note", "flagged", "job_result"} <= cols
+    assert {"bridge_group", "admin_note", "flagged", "job_result", "run_tool", "lengths"} <= cols
+
+
+def test_admin_toggle_run_tool_and_draft_guard(env):
+    c, app, mock, _ = env
+    pcsrf = login(c, PROF)
+    # Switch from predict_route -> super_sample
+    r = c.post("/admin/run-tool", data={"csrf": pcsrf, "run_tool": "super_sample"})
+    assert "SuperSample" in r.text and app.state.store.setting("run_tool") == "super_sample"
+    assert app.state.store.audit_entries()[0]["action"] == "set_run_tool"
+
+    # Draft pasted under super_sample is cancelled if admin switches back before confirm
+    csrf = login(c)
+    sid = sub_id(paste(c, csrf, make_block()))
+    pcsrf = login(c, PROF)
+    c.post("/admin/run-tool", data={"csrf": pcsrf, "run_tool": "predict_route"})
+    csrf = login(c)
+    r = c.post(f"/confirm/{sid}", data={"lengths": [2, 4], "class_project": "mockproj001", "csrf": csrf})
+    assert r.status_code == 409 and "changed the SynovAI run method" in r.text
+    assert app.state.store.get(sid)["status"] == "cancelled" and mock.jobs == {}
 
 
 def test_db_persistent_flag():

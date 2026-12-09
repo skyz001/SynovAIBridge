@@ -31,6 +31,21 @@
   {% if other_active %}<p class="muted">{{ other_active }} {{ 'simulated' if mode == 'live' else 'real' }} run(s) from before the last switch are still in progress. The bridge keeps checking them{% if mode == 'mock' and not key.source %} once a key is saved{% endif %}.</p>{% endif %}
 </div>
 
+<div class="card" id="run-tool">
+  <h2>SynovAI run method: {{ tool_labels.get(panel.run_tool, panel.run_tool) }}</h2>
+  <form method="post" action="/admin/run-tool">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="modes">
+      <label class="{{ 'on' if panel.run_tool == 'super_sample' }}"><input type="radio" name="run_tool" value="super_sample" {% if panel.run_tool == 'super_sample' %}checked{% endif %}> <strong>SuperSample</strong> <code>super_sample</code>
+        <small>One parameter sweep across allowed route lengths, merging unique routes into a single job.</small></label>
+      <label class="{{ 'on' if panel.run_tool == 'predict_route' }}"><input type="radio" name="run_tool" value="predict_route" {% if panel.run_tool == 'predict_route' %}checked{% endif %}> <strong>Route prediction</strong> <code>predict_route</code>
+        <small>Standard single WhatSyn route prediction for one target step count.</small></label>
+    </div>
+    <p><button>Save run method</button></p>
+  </form>
+  <p class="muted">Applies to new submissions. Students must have remaining runs of the selected type in SynovAI.</p>
+</div>
+
 <div class="grid">
 <div class="card" id="key">
   <h2>SynovAI class key</h2>
@@ -118,6 +133,7 @@
   <h2>SynovAI</h2>
   <table>
     <tr><th>Mode</th><td>{{ 'Publish mode: connected to SynovAI' if mode == 'live' else 'Test mode: simulated runs' }} <a href="#mode">change</a></td></tr>
+    <tr><th>Run method</th><td>{{ tool_labels.get(panel.run_tool, panel.run_tool) }} (<code>{{ panel.run_tool }}</code>) <a href="#run-tool">change</a></td></tr>
     <tr><th>Sign-in</th><td>{{ 'Huntington SSO' if settings.sso_mode == 'oidc' else 'Test sign-in' }}</td></tr>
     <tr><th>Calls left this minute</th><td>{{ calls_available }} of {{ calls_per_min }} <span class="muted">(the class shares SynovAI's 60/min; background checks stop at {{ reserve }} to keep room for students)</span></td></tr>
     <tr><th>Database</th><td>{% if settings.db_persistent %}Kept across deploys{% else %}<span class="status-closed">Erased on each deploy</span>{% endif %}</td></tr>

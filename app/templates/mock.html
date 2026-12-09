@@ -3,7 +3,7 @@
 {% block body %}
 <h1>Test controls (simulated runs)</h1>
 <div class="card">
-  <p>Jobs finish after {{ mock.job_seconds }} s. Allowed lengths: {{ mock.allowed_lengths }}. Runs per student: {{ mock.runs_per_student }}.</p>
+  <p>Jobs finish after {{ mock.job_seconds }} s. Allowed lengths: {{ mock.allowed_lengths }}. Runs per student: {{ mock.runs_per_student }} route, {{ mock.super_sample_per_student }} SuperSample.</p>
   <p class="muted">Triggers: email containing <code>notenrolled</code> or <code>twoprojects</code>; molecule name containing <code>blocked</code>, <code>dangerous</code>, <code>failrun</code> or <code>busy</code>.</p>
   <form method="post" action="/dev/mock/poll"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Poll SynovAI now</button></form>
 </div>
@@ -15,6 +15,6 @@
 </div>
 <div class="card">
   <h2>Jobs ({{ mock.jobs|length }}) · SynovAI calls so far: {{ mock.calls|length }}</h2>
-  <table>{% for j in mock.jobs.values() %}<tr><td class="mono">{{ j.id }}</td><td>{{ j.email }}</td><td>{{ j.name }}</td><td>{{ j.num_steps }} steps</td></tr>{% else %}<tr><td class="muted">None yet.</td></tr>{% endfor %}</table>
+  <table>{% for j in mock.jobs.values() %}<tr><td class="mono">{{ j.id }}</td><td>{{ j.email }}</td><td>{{ j.name }}</td><td><code>{{ j.tool }}</code> · {% if j.tool == 'super_sample' and j.lengths %}{{ j.lengths | join(', ') }} steps{% else %}{{ j.num_steps }} steps{% endif %}</td></tr>{% else %}<tr><td class="muted">None yet.</td></tr>{% endfor %}</table>
 </div>
 {% endblock %}

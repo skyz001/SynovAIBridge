@@ -72,6 +72,8 @@ MIGRATIONS = {
     "flagged": "INTEGER NOT NULL DEFAULT 0",
     "job_result": "TEXT",         # JSON 'result' from GET /jobs when the run succeeded
     "run_mode": "TEXT",           # mock | live: the bridge's mode when the block was pasted (NULL = mock)
+    "run_tool": "TEXT",           # super_sample | predict_route: SynovAI tool when pasted (NULL = predict_route)
+    "lengths": "TEXT",            # comma-separated route lengths swept by super_sample
 }
 
 DEFAULT_SETTINGS = {
@@ -83,6 +85,7 @@ DEFAULT_SETTINGS = {
     "synovai_mode": "",           # mock | live, set in the panel; "" = use SYNOVAI_MODE
     "mode_changed_at": "",
     "pilot_emails": "",           # publish mode + test sign-in: who may sign in (besides admins)
+    "run_tool": "super_sample",   # super_sample | predict_route: SynovAI /execute tool
 }
 
 # Filter shortcuts in the control panel.

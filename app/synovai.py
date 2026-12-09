@@ -2,7 +2,7 @@
 
 Only three calls exist for a class key:
   GET  /class/projects?on_behalf_of=<email>
-  POST /execute            (tool=predict_route)
+  POST /execute            (tool=super_sample or tool=predict_route)
   GET  /jobs/{id}
 
 The key is sent only in the Authorization header and never logged.
@@ -24,6 +24,11 @@ import httpx
 log = logging.getLogger(__name__)
 
 RETRYABLE_429 = {"class_busy", "engine_busy", "rate_limit_exceeded"}
+RUN_TOOLS = ("super_sample", "predict_route")
+TOOL_LABELS = {
+    "super_sample": "SuperSample",
+    "predict_route": "Route prediction",
+}
 
 
 class SynovAIError(Exception):
@@ -144,12 +149,19 @@ class SynovAIClient:
         return await self._call("GET", "/class/projects", params={"on_behalf_of": email}, max_wait=max_wait)
 
     async def execute(self, *, email: str, class_project: Optional[str], name: str,
-                      smiles: str, num_steps: int) -> dict:
+                      smiles: str, num_steps: Optional[int] = None,
+                      tool: str = "predict_route", lengths: Optional[list[int]] = None) -> dict:
+        if tool == "super_sample":
+            params: dict[str, Any] = {"smiles": smiles}
+            if lengths:
+                params["lengths"] = [int(n) for n in lengths]
+        else:
+            params = {"smiles": smiles, "num_steps": int(num_steps)}
         payload: dict[str, Any] = {
-            "tool": "predict_route",
+            "tool": tool,
             "on_behalf_of": email,
             "name": name[:120],
-            "params": {"smiles": smiles, "num_steps": int(num_steps)},
+            "params": params,
         }
         if class_project:
             payload["class_project"] = class_project
@@ -191,6 +203,8 @@ class _MockJob:
     project_id: str
     created: float
     fail: bool = False
+    tool: str = "predict_route"
+    lengths: list[int] = field(default_factory=list)
 
 
 @dataclass
@@ -211,8 +225,10 @@ class MockBackend:
     job_seconds: int = 60
     allowed_lengths: list[int] = field(default_factory=lambda: [2, 4, 7])
     runs_per_student: int = 2
+    super_sample_per_student: int = 1
     clock: Any = time.time
     runs_used: dict[str, int] = field(default_factory=dict)
+    super_sample_used: dict[str, int] = field(default_factory=dict)
     locked_groups: set[str] = field(default_factory=set)
     jobs: dict[str, _MockJob] = field(default_factory=dict)
     calls: list[tuple[str, str]] = field(default_factory=list)
@@ -233,11 +249,12 @@ class MockBackend:
     def _projects(self, email: str) -> list[dict]:
         group = self.group_of(email)
         left = max(self.runs_per_student - self.runs_used.get(email, 0), 0)
+        ss_left = max(self.super_sample_per_student - self.super_sample_used.get(email, 0), 0)
         projs = [{
             "id": "mockproj001", "title": "Project 1: plan a route",
             "brief": "Choose a drug-like target and plan a synthesis.", "target_smiles": None,
             "due_at": "2027-02-15T05:00:00.000Z", "group_work": True,
-            "runs_left": {"predict_route": left, "super_sample": 1},
+            "runs_left": {"predict_route": left, "super_sample": ss_left},
             "group": {"name": group, "locked": group in self.locked_groups},
         }]
         if "twoprojects" in email:
@@ -262,9 +279,9 @@ class MockBackend:
         if method == "POST" and path == "/execute":
             j = json or {}
             email, name = j.get("on_behalf_of", ""), j.get("name", "")
+            tool = j.get("tool", "")
             params_ = j.get("params") or {}
-            steps = params_.get("num_steps")
-            if j.get("tool") != "predict_route" or not params_.get("smiles") or not email:
+            if tool not in RUN_TOOLS or not params_.get("smiles") or not email:
                 return err(400, "invalid_request", "Missing tool, on_behalf_of or params.smiles.")
             if "notenrolled" in email:
                 return err(404, "student_not_enrolled", "This email is not enrolled in the SynovAI class.")
@@ -284,23 +301,35 @@ class MockBackend:
                 return err(400, "invalid_request", "Unknown class_project.")
             if proj["group"]["locked"]:
                 return err(409, "project_locked", "Your group's route has already been approved by the teacher.")
-            if steps not in self.allowed_lengths:
-                return err(403, "lengths_not_allowed", f"num_steps must be one of {self.allowed_lengths}.")
-            if proj["runs_left"]["predict_route"] <= 0:
-                return err(422, "run_limit_reached", "You have no predict_route runs left.", limit="student")
+            if tool == "super_sample":
+                raw_lengths = params_.get("lengths")
+                lengths = list(self.allowed_lengths) if raw_lengths is None else raw_lengths
+                if not isinstance(lengths, list) or not lengths or any(n not in self.allowed_lengths for n in lengths):
+                    return err(403, "lengths_not_allowed", f"lengths must be drawn from {self.allowed_lengths}.")
+                steps = lengths[0]
+            else:
+                steps = params_.get("num_steps")
+                lengths = []
+                if steps not in self.allowed_lengths:
+                    return err(403, "lengths_not_allowed", f"num_steps must be one of {self.allowed_lengths}.")
+            if (proj["runs_left"].get(tool) or 0) <= 0:
+                return err(422, "run_limit_reached", f"You have no {tool} runs left.", limit="student")
             if "dangerous" in lname:
                 return err(403, "dangerous_target", "This target was refused by the SynovAI safety check.")
             if "blocked" in lname:
                 return err(403, "compound_blocked", "This compound is on the SynovAI block list.")
-            self.runs_used[email] = self.runs_used.get(email, 0) + 1
-            jid = "mockjob" + hashlib.sha1(f"{email}{name}{self.clock()}{len(self.jobs)}".encode()).hexdigest()[:10]
+            if tool == "super_sample":
+                self.super_sample_used[email] = self.super_sample_used.get(email, 0) + 1
+            else:
+                self.runs_used[email] = self.runs_used.get(email, 0) + 1
+            jid = "mockjob" + hashlib.sha1(f"{email}{name}{tool}{self.clock()}{len(self.jobs)}".encode()).hexdigest()[:10]
             self.jobs[jid] = _MockJob(jid, email, name, params_["smiles"], steps, pid, self.clock(),
-                                      fail="failrun" in lname)
+                                      fail="failrun" in lname, tool=tool, lengths=lengths)
             return ok({"status": "accepted", "job_id": jid, "poll_url": f"/api/v1/jobs/{jid}",
                        "view_url": f"https://mock.synovai.invalid/tasks/{jid}",
                        "project_url": "https://mock.synovai.invalid/projects/mockgroup",
                        "queue_position": 2, "class_project": pid, "on_behalf_of": email,
-                       "tool": "predict_route", "cost_usd": 0}, 202)
+                       "tool": tool, "cost_usd": 0}, 202)
 
         if method == "GET" and path.startswith("/jobs/"):
             job = self.jobs.get(path.rsplit("/", 1)[-1])

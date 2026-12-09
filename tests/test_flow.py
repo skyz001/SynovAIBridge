@@ -23,6 +23,18 @@ def env(settings):
     clock = Clock()
     mock = MockBackend(job_seconds=60, allowed_lengths=[2, 4, 7], runs_per_student=2, clock=clock)
     app = create_app(settings, mock_backend=mock, name_resolver=rdkit_resolver(NAMES), start_poller=False)
+    app.state.store.set_setting("run_tool", "predict_route")
+    with TestClient(app, follow_redirects=True) as c:
+        yield c, app, mock, clock
+
+
+@pytest.fixture
+def ss_env(settings):
+    """App with default settings (SuperSample run method)."""
+    clock = Clock()
+    mock = MockBackend(job_seconds=60, allowed_lengths=[2, 4, 7], runs_per_student=2,
+                       super_sample_per_student=1, clock=clock)
+    app = create_app(settings, mock_backend=mock, name_resolver=rdkit_resolver(NAMES), start_poller=False)
     with TestClient(app, follow_redirects=True) as c:
         yield c, app, mock, clock
 
@@ -276,3 +288,36 @@ def test_mol_image_needs_login(env):
     c, app, mock, clock = env
     r = c.get("/mol.svg", params={"s": "CCO"}, follow_redirects=False)
     assert r.status_code in (303, 401, 403)
+
+
+def test_super_sample_default_flow_and_limit(ss_env):
+    c, app, mock, clock = ss_env
+    assert app.state.store.setting("run_tool") == "super_sample"
+    csrf = login(c)
+    # Route length 3 is not in [2, 4, 7], but SuperSample sweeps allowed lengths without warning.
+    r = paste(c, csrf, make_block(steps="3"))
+    assert "/confirm/" in str(r.url) and "SuperSample" in r.text and "1 SuperSample run(s) left" in r.text
+    assert "isn&#39;t allowed" not in r.text
+    sid = sub_id(r)
+
+    # Must pick at least one allowed length
+    r = c.post(f"/confirm/{sid}", data={"class_project": "mockproj001", "csrf": csrf})
+    assert r.status_code == 400 and ("POST", "/execute") not in mock.calls
+    r = c.post(f"/confirm/{sid}", data={"lengths": [3], "class_project": "mockproj001", "csrf": csrf})
+    assert r.status_code == 400 and ("POST", "/execute") not in mock.calls
+
+    # Submit SuperSample with lengths [2, 4]
+    r = c.post(f"/confirm/{sid}", data={"lengths": [4, 2], "class_project": "mockproj001", "csrf": csrf})
+    assert "/status/" in str(r.url) and "SuperSample" in r.text and "2, 4 steps" in r.text
+    job = next(iter(mock.jobs.values()))
+    assert job.tool == "super_sample" and job.lengths == [2, 4]
+    sub = app.state.store.get(sid)
+    assert sub["run_tool"] == "super_sample" and sub["lengths"] == "2,4"
+
+    # Only 1 SuperSample run allowed per student
+    r = paste(c, csrf, make_block())
+    assert r.status_code == 400 and "no SuperSample runs left" in r.text
+
+    clock.t += 61
+    poll(app)
+    assert app.state.store.get(sid)["status"] == "done"

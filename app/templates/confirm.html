@@ -22,13 +22,20 @@
   <form method="post" action="/confirm/{{ sub.id }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     {% if projects|length > 1 %}
-      <p><label>Project<br><select name="class_project" required>{% for p in projects %}<option value="{{ p.id }}">{{ p.title }} ({{ p.runs_left.predict_route }} runs left)</option>{% endfor %}</select></label></p>
+      <p><label>Project<br><select name="class_project" required>{% for p in projects %}<option value="{{ p.id }}">{{ p.title }} ({{ p.runs_left.get(run_tool, 0) }} {{ 'SuperSample' if run_tool == 'super_sample' else 'route' }} run(s) left)</option>{% endfor %}</select></label></p>
     {% else %}
       <input type="hidden" name="class_project" value="{{ projects[0].id }}">
-      <p><strong>{{ projects[0].title }}</strong> · <span class="muted">{{ projects[0].runs_left.predict_route }} route run(s) left</span></p>
+      <p><strong>{{ projects[0].title }}</strong> · <span class="muted">{{ projects[0].runs_left.get(run_tool, 0) }} {{ 'SuperSample' if run_tool == 'super_sample' else 'route' }} run(s) left</span></p>
     {% endif %}
-    <p><label>Target route length (steps)<br><select name="route_steps">{% for n in allowed_lengths %}<option value="{{ n }}" {% if n == default_steps %}selected{% endif %}>{{ n }} steps{% if n == sub.route_steps %} (from the bot){% endif %}</option>{% endfor %}</select></label>
-      <br><span class="muted">A target, not a hard limit; routes can come back longer.</span></p>
+    {% if run_tool == 'super_sample' %}
+      <p><strong>Run method:</strong> SuperSample (parameter sweep)</p>
+      <p>Route lengths to sweep<br>
+        <span class="inline" style="margin-top:4px">{% for n in allowed_lengths %}<label><input type="checkbox" name="lengths" value="{{ n }}" checked> {{ n }} steps</label>{% endfor %}</span>
+        <br><span class="muted">Sweeps parameter permutations across the selected lengths and merges unique routes into one job.</span></p>
+    {% else %}
+      <p><label>Target route length (steps)<br><select name="route_steps">{% for n in allowed_lengths %}<option value="{{ n }}" {% if n == default_steps %}selected{% endif %}>{{ n }} steps{% if n == sub.route_steps %} (from the bot){% endif %}</option>{% endfor %}</select></label>
+        <br><span class="muted">A target, not a hard limit; routes can come back longer.</span></p>
+    {% endif %}
     <p><strong>Rationale:</strong> {{ sub.rationale }}</p>
     <p><button>Submit to SynovAI</button></p>
   </form>

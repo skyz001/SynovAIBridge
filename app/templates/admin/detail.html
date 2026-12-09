@@ -23,7 +23,8 @@
     {% if sub.canonical_smiles and sub.canonical_smiles != sub.smiles %}<tr><th>SMILES (from bot)</th><td class="mono">{{ sub.smiles }}</td></tr>{% endif %}
     <tr><th>InChIKey</th><td class="mono">{{ sub.inchikey or '' }}</td></tr>
     <tr><th>Name check</th><td>{% if sub.name_check == 'match' %}<span class="pill done">Name matches structure</span>{% else %}<span class="pill queued">{{ sub.name_check or 'n/a' }}</span>{% endif %}</td></tr>
-    <tr><th>Route length</th><td>{{ sub.route_steps }} steps</td></tr>
+    <tr><th>Run method</th><td>{{ tool_labels.get(sub.run_tool or 'predict_route', sub.run_tool or 'predict_route') }} (<code>{{ sub.run_tool or 'predict_route' }}</code>)</td></tr>
+    {% if (sub.run_tool or 'predict_route') == 'super_sample' and sub.lengths %}<tr><th>Lengths swept</th><td>{{ sub.lengths.split(',') | join(', ') }} steps <span class="muted">(bot suggested {{ sub.route_steps }})</span></td></tr>{% else %}<tr><th>Route length</th><td>{{ sub.route_steps }} steps</td></tr>{% endif %}
     <tr><th>Rationale</th><td>{{ sub.rationale }}</td></tr>
   </table></div>
 </div>

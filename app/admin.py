@@ -22,7 +22,7 @@ from . import auth, explain, poller
 from .parse import EMAIL_RE
 from .store import STATUS_GROUPS, Store, now_iso
 from .mode import MODE_LABELS, Bridge
-from .synovai import SynovAIError
+from .synovai import RUN_TOOLS, TOOL_LABELS, SynovAIError
 
 FILTERS = [("", "All submitted"), ("active", "In progress"), ("attention", "Needs attention"),
            ("finished", "Finished"), ("refused", "Not accepted"), ("draft", "Drafts (not sent)"),
@@ -32,8 +32,8 @@ FILTERS = [("", "All submitted"), ("active", "In progress"), ("attention", "Need
 VOIDABLE = ("draft", "refused", "failed", "submit_unknown")
 
 CSV_COLUMNS = ["id", "sso_email", "bridge_group", "synovai_group", "block_group", "molecule_name", "smiles",
-               "canonical_smiles", "inchikey", "formula", "name_check", "route_steps", "rationale",
-               "project_title", "status", "job_id", "view_url", "error_code", "error_text", "flagged",
+               "canonical_smiles", "inchikey", "formula", "name_check", "run_tool", "route_steps", "lengths",
+               "rationale", "project_title", "status", "job_id", "view_url", "error_code", "error_text", "flagged",
                "admin_note", "created_at", "submitted_at", "finished_at", "approved_at", "warnings", "transcript"]
 
 SPEAKER_RE = re.compile(r"^(STUDENT|BOT)\s*:\s?(.*)$", re.I)
@@ -216,6 +216,18 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         else:
             msg = "Test mode is on. New submissions are simulated. Real runs already sent are still tracked."
         return go(request, "/admin", msg)
+
+    @app.post("/admin/run-tool")
+    async def set_run_tool(request: Request, csrf: str = Form(""), run_tool: str = Form("")):
+        actor = admin_post(request, csrf)
+        if run_tool not in RUN_TOOLS:
+            return go(request, "/admin", "Choose SuperSample or Route prediction.")
+        old = store.setting("run_tool")
+        if run_tool == old:
+            return go(request, "/admin", f"Already using {TOOL_LABELS[run_tool]}.")
+        store.set_setting("run_tool", run_tool)
+        store.audit(actor, "set_run_tool", f"{old} → {run_tool}")
+        return go(request, "/admin", f"Run method switched to {TOOL_LABELS[run_tool]} ({run_tool}).")
 
     @app.post("/admin/synovai-key")
     async def save_key(request: Request, csrf: str = Form(""), key: str = Form("")):

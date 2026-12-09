@@ -18,7 +18,7 @@
   <table>
     <tr><th style="width:auto">Molecule</th><th style="width:auto">Steps</th><th style="width:auto">Status</th><th style="width:auto">Created</th></tr>
     {% for s in subs %}
-    <tr><td><a href="/status/{{ s.id }}">{{ s.molecule_name }}</a></td><td>{{ s.route_steps }}</td>
+    <tr><td><a href="/status/{{ s.id }}">{{ s.molecule_name }}</a></td><td>{% if (s.run_tool or 'predict_route') == 'super_sample' %}{{ s.lengths or s.route_steps }} <span class="pill">SuperSample</span>{% else %}{{ s.route_steps }}{% endif %}</td>
         <td><span class="pill {{ s.status }}">{{ labels[s.status] }}</span></td><td class="muted">{{ s.created_at }}</td></tr>
     {% endfor %}
   </table>
