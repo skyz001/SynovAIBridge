@@ -12,28 +12,35 @@
 
 <section class="panel panel-flush">
   <div class="panel-bar">
-    <span class="muted small">Counts from bridge records. SynovAI enforces per-student run quotas.</span>
+    <span class="muted small">Includes all rostered access-code students and submitters. SynovAI class enrollment is managed separately on <strong>platform.synovai.net</strong>.</span>
     <span class="mono small muted">{{ students|length }} STUDENT{{ '' if students|length == 1 else 'S' }}</span>
   </div>
   <div class="scroll">
     <table class="list">
       <thead>
-        <tr><th>Student</th><th>Group</th><th>Runs sent</th><th>In progress</th><th>Done</th><th>Approved</th><th>Problems</th><th>Drafts</th><th>Last activity</th></tr>
+        <tr><th>Student</th><th>Code</th><th>Group</th><th>Runs sent</th><th>In progress</th><th>Done</th><th>Approved</th><th>Problems</th><th>Last activity</th><th>SynovAI</th></tr>
       </thead>
       <tbody>
       {% for s in students %}
       <tr>
         <td><a href="/admin/submissions?student={{ s.sso_email | urlencode }}">{{ s.sso_email }}</a></td>
+        <td>{% if s.has_code %}<span class="pill done">Active</span>{% else %}<span class="muted small">—</span>{% endif %}</td>
         <td>{{ s.grp or '—' }}</td>
         <td class="num">{{ s.runs_sent }}</td>
         <td class="num">{{ s.active }}</td>
         <td class="num">{{ s.done }}</td>
         <td class="num">{{ s.approved }}</td>
         <td class="num">{% if s.problems %}<span class="flag">{{ s.problems }}</span>{% else %}0{% endif %}</td>
-        <td class="num">{{ s.drafts }}</td>
         <td class="mono small muted">{{ (s.last_activity or '—')[:16] | replace('T',' ') }}</td>
+        <td>
+          <form method="post" action="/admin/students/check">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="email" value="{{ s.sso_email }}">
+            <button class="btn-sm">Check enrollment</button>
+          </form>
+        </td>
       </tr>
-      {% else %}<tr><td colspan="9" class="muted">No students yet.</td></tr>{% endfor %}
+      {% else %}<tr><td colspan="10" class="muted">No students yet.</td></tr>{% endfor %}
       </tbody>
     </table>
   </div>

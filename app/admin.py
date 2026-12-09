@@ -581,7 +581,34 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
     async def students(request: Request, hide_test: str = ""):
         require_admin(request)
         return render(request, "admin/students.html", students=store.student_summary(hide_test=hide_test == "1"),
-                      hide_test=hide_test)
+                      hide_test=hide_test, msg=request.session.pop("flash", ""))
+
+    @app.post("/admin/students/check")
+    async def check_student_enrollment(request: Request, csrf: str = Form(""), email: str = Form("")):
+        actor = admin_post(request, csrf)
+        email = email.strip().lower()
+        if not EMAIL_RE.match(email):
+            return go(request, "/admin/students", "Invalid email address.")
+        client = bridge.client
+        if client.limiter.available() <= poller.RESERVE:
+            return go(request, "/admin/students", "SynovAI's shared limit is nearly used this minute. Try again shortly.")
+        try:
+            data = await client.get_projects(email, max_wait=0, source="admin_check_student")
+        except SynovAIError as exc:
+            store.audit(actor, "check_student", f"{email}: {exc.code}")
+            if exc.code == "student_not_enrolled":
+                return go(request, "/admin/students",
+                          f"{email} is NOT enrolled in SynovAI. Add/enroll this exact email in your class on platform.synovai.net.")
+            return go(request, "/admin/students", f"SynovAI check for {email} failed: {exc.message}")
+        projs = data.get("projects") or []
+        summary = ", ".join(
+            f"{(p.get('group') or {}).get('name') or 'no group'}: "
+            f"{(p.get('runs_left') or {}).get('super_sample', 0)} SuperSample / "
+            f"{(p.get('runs_left') or {}).get('predict_route', 0)} route left"
+            for p in projs
+        ) or "no open projects"
+        store.audit(actor, "check_student", f"{email}: enrolled ({bridge.mode})")
+        return go(request, "/admin/students", f"{email} IS enrolled in SynovAI ({bridge.mode} mode · {summary}).")
 
     @app.get("/admin/codes", response_class=HTMLResponse)
     async def codes_page(request: Request):

@@ -402,16 +402,26 @@ class Store:
 
     def student_summary(self, *, hide_test: bool = False) -> list[dict]:
         extra = " AND COALESCE(run_mode, 'mock')='live'" if hide_test else ""
+        extra_join = " AND COALESCE(s.run_mode, 'mock')='live'" if hide_test else ""
         rows = self._exec(f"""
-            SELECT sso_email,
-                   COALESCE(MAX(NULLIF(synovai_group,'')), MAX(NULLIF(bridge_group,''))) AS grp,
-                   SUM(CASE WHEN job_id IS NOT NULL THEN 1 ELSE 0 END) AS runs_sent,
-                   SUM(CASE WHEN status IN ('queued','running','submitting') THEN 1 ELSE 0 END) AS active,
-                   SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) AS done,
-                   SUM(CASE WHEN status='approved' THEN 1 ELSE 0 END) AS approved,
-                   SUM(CASE WHEN status IN ('failed','refused','submit_unknown') THEN 1 ELSE 0 END) AS problems,
-                   SUM(CASE WHEN status='draft' THEN 1 ELSE 0 END) AS drafts,
-                   MAX(created_at) AS last_activity
-            FROM submissions WHERE status!='cancelled'{extra}
-            GROUP BY sso_email ORDER BY sso_email""").fetchall()
+            WITH emails AS (
+                SELECT sso_email AS email FROM submissions WHERE status!='cancelled'{extra}
+                UNION
+                SELECT email FROM access_codes
+            )
+            SELECT e.email AS sso_email,
+                   COALESCE(MAX(NULLIF(s.synovai_group,'')), MAX(NULLIF(s.bridge_group,''))) AS grp,
+                   COALESCE(SUM(CASE WHEN s.job_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS runs_sent,
+                   COALESCE(SUM(CASE WHEN s.status IN ('queued','running','submitting') THEN 1 ELSE 0 END), 0) AS active,
+                   COALESCE(SUM(CASE WHEN s.status='done' THEN 1 ELSE 0 END), 0) AS done,
+                   COALESCE(SUM(CASE WHEN s.status='approved' THEN 1 ELSE 0 END), 0) AS approved,
+                   COALESCE(SUM(CASE WHEN s.status IN ('failed','refused','submit_unknown') THEN 1 ELSE 0 END), 0) AS problems,
+                   COALESCE(SUM(CASE WHEN s.status='draft' THEN 1 ELSE 0 END), 0) AS drafts,
+                   COALESCE(MAX(s.created_at), ac.last_used_at, ac.created_at) AS last_activity,
+                   CASE WHEN ac.email IS NOT NULL THEN 1 ELSE 0 END AS has_code
+            FROM emails e
+            LEFT JOIN submissions s ON s.sso_email = e.email AND s.status!='cancelled'{extra_join}
+            LEFT JOIN access_codes ac ON ac.email = e.email
+            GROUP BY e.email
+            ORDER BY e.email""").fetchall()
         return [dict(r) for r in rows]
