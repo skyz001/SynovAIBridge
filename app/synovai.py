@@ -316,7 +316,7 @@ class MockBackend:
             if "notenrolled" in email:
                 return ok({"status": "error", "code": "student_not_enrolled",
                            "error": "This email is not enrolled in the SynovAI class."})
-            return ok({"status": "success", "class": {"id": "mockclass", "name": "CHM 310 Organic II (mock)"},
+            return ok({"status": "success", "class": {"id": "mockclass", "name": "CH 264 Organic Chemistry II (mock)"},
                        "run_types": ["predict_route", "super_sample"], "allowed_lengths": self.allowed_lengths,
                        "closes_at": "2027-05-01T00:00:00.000Z", "projects": self._projects(email)})
 
