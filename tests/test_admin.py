@@ -216,9 +216,56 @@ def test_admin_toggle_run_tool_and_draft_guard(env):
     pcsrf = login(c, PROF)
     c.post("/admin/run-tool", data={"csrf": pcsrf, "run_tool": "predict_route"})
     csrf = login(c)
-    r = c.post(f"/confirm/{sid}", data={"lengths": [2, 4], "class_project": "mockproj001", "csrf": csrf})
+    r = c.post(f"/confirm/{sid}", data={"class_project": "mockproj001", "csrf": csrf})
     assert r.status_code == 409 and "changed the SynovAI run method" in r.text
     assert app.state.store.get(sid)["status"] == "cancelled" and mock.jobs == {}
+
+
+def test_backup_hide_test_and_purge(env, tmp_path):
+    import sqlite3
+    c, app, *_ = env
+    csrf = login(c)
+    a = submit(c, csrf)
+    b = submit(c, csrf, name="aspirin", smiles="CC(=O)Oc1ccccc1C(=O)O")
+    # Mark submission b as a live run to test filtering and test-only purge
+    app.state.store.update(b, run_mode="live")
+
+    pcsrf = login(c, PROF)
+    # Hide test runs filters submissions, CSV, and students
+    r = c.get("/admin/submissions?hide_test=1")
+    assert f"/admin/submissions/{b}" in r.text and f"/admin/submissions/{a}" not in r.text
+    rows = list(csv.DictReader(io.StringIO(c.get("/admin/submissions.csv?hide_test=1").text)))
+    assert [int(x["id"]) for x in rows] == [b]
+
+    # SQLite backup returns a valid database containing both submissions
+    bak = c.get("/admin/backup.db")
+    assert bak.status_code == 200 and bak.content.startswith(b"SQLite format 3\x00")
+    assert bak.headers["cache-control"] == "no-store"
+    bak_path = tmp_path / "downloaded.db"
+    bak_path.write_bytes(bak.content)
+    con = sqlite3.connect(str(bak_path))
+    ids = {r[0] for r in con.execute("SELECT id FROM submissions")}
+    con.close()
+    assert {a, b} <= ids
+
+    # Poller status updates on poll-now
+    c.post("/admin/poll-now", data={"csrf": pcsrf})
+    assert app.state.poller_status.last_check_at is not None
+    assert "Background poller" in c.get("/admin").text
+
+    # Purge test-mode runs removes only test submission a
+    c.post("/admin/purge-test", data={"csrf": pcsrf})  # missing confirm -> no-op
+    assert app.state.store.get(a) is not None
+    c.post("/admin/purge-test", data={"csrf": pcsrf, "confirm": "1"})
+    assert app.state.store.get(a) is None and app.state.store.get(b) is not None
+
+    # Purge all requires both checkbox and DELETE
+    c.post("/admin/purge-all", data={"csrf": pcsrf, "confirm": "1", "confirm_text": "nope"})
+    assert app.state.store.get(b) is not None
+    c.post("/admin/purge-all", data={"csrf": pcsrf, "confirm": "1", "confirm_text": "DELETE"})
+    assert app.state.store.count_all_submissions() == 0
+    actions = [e["action"] for e in app.state.store.audit_entries()]
+    assert {"export_db", "purge_test", "purge_all"} <= set(actions)
 
 
 def test_db_persistent_flag():

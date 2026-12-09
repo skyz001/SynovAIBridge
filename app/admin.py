@@ -79,7 +79,7 @@ KEY_BAD_CODES = {"key_inactive", "addon_inactive", "class_key_scope", "http_401"
 
 
 def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: Callable,
-               svg: Callable) -> None:
+               svg: Callable, poller_status=None) -> None:
 
     def require_admin(request: Request) -> str:
         email = auth.require_email(request)
@@ -143,6 +143,9 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
                       active=store.search(status="active", limit=50), audit=store.audit_entries(15),
                       known_groups=known_groups, calls_available=client.limiter.available(),
                       calls_per_min=client.limiter.per_minute, reserve=poller.RESERVE,
+                      poller_info=poller_status.summary() if poller_status else {},
+                      test_count=store.count_test_submissions(), all_count=store.count_all_submissions(),
+                      access_code_count=len(store.list_access_codes()),
                       group_of=group_of,
                       fixed_admins=sorted(fixed), extra_admins=sorted(extra), msg=request.session.pop("flash", ""))
         resp.headers["Cache-Control"] = "no-store"
@@ -218,16 +221,32 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         return go(request, "/admin", msg)
 
     @app.post("/admin/run-tool")
-    async def set_run_tool(request: Request, csrf: str = Form(""), run_tool: str = Form("")):
+    async def set_run_tool(request: Request, csrf: str = Form(""), run_tool: str = Form(""),
+                           super_sample_lengths: str = Form("")):
         actor = admin_post(request, csrf)
         if run_tool not in RUN_TOOLS:
             return go(request, "/admin", "Choose SuperSample or Route prediction.")
-        old = store.setting("run_tool")
-        if run_tool == old:
-            return go(request, "/admin", f"Already using {TOOL_LABELS[run_tool]}.")
-        store.set_setting("run_tool", run_tool)
-        store.audit(actor, "set_run_tool", f"{old} → {run_tool}")
-        return go(request, "/admin", f"Run method switched to {TOOL_LABELS[run_tool]} ({run_tool}).")
+        raw_lengths = super_sample_lengths.strip()
+        norm_lengths = ""
+        if raw_lengths:
+            parts = [p for p in re.split(r"[,\s]+", raw_lengths) if p]
+            if not all(p.isdigit() and 2 <= int(p) <= 8 for p in parts):
+                return go(request, "/admin", "SuperSample lengths must be whole numbers from 2 to 8 (e.g. 2, 4), or blank for all allowed.")
+            norm_lengths = ",".join(str(n) for n in sorted({int(p) for p in parts}))
+        old_tool = store.setting("run_tool")
+        old_lengths = store.setting("super_sample_lengths")
+        changes = []
+        if run_tool != old_tool:
+            store.set_setting("run_tool", run_tool)
+            changes.append(f"run_tool: {old_tool} → {run_tool}")
+        if norm_lengths != old_lengths:
+            store.set_setting("super_sample_lengths", norm_lengths)
+            changes.append(f"super_sample_lengths: {old_lengths or 'all'} → {norm_lengths or 'all'}")
+        if not changes:
+            return go(request, "/admin", "No changes.")
+        store.audit(actor, "set_run_tool", "; ".join(changes))
+        return go(request, "/admin", f"Saved run method: {TOOL_LABELS[run_tool]}"
+                  + (f" (lengths: {norm_lengths.replace(',', ', ')})" if run_tool == "super_sample" and norm_lengths else "") + ".")
 
     @app.post("/admin/synovai-key")
     async def save_key(request: Request, csrf: str = Form(""), key: str = Form("")):
@@ -314,30 +333,60 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
     @app.post("/admin/poll-now")
     async def poll_now(request: Request, csrf: str = Form("")):
         actor = admin_post(request, csrf)
-        calls = await poller.poll_once(store, bridge, 0, 0)
+        calls = await poller.poll_once(store, bridge, 0, 0, status=poller_status)
         store.audit(actor, "poll_now", f"{calls} SynovAI call(s)")
         return go(request, "/admin", f"Checked SynovAI ({calls} call(s) used).")
 
+    # ------------------------------------------------------------ data & backups
+    @app.get("/admin/backup.db")
+    async def backup_db(request: Request):
+        actor = require_admin(request)
+        raw = store.backup_bytes()
+        store.audit(actor, "export_db", f"{len(raw)} bytes")
+        name = f"synbbaibridge-backup-{now_iso()[:10]}.db"
+        return Response(raw, media_type="application/x-sqlite3", headers={
+            "Content-Disposition": f'attachment; filename="{name}"',
+            "Cache-Control": "no-store",
+        })
+
+    @app.post("/admin/purge-test")
+    async def purge_test(request: Request, csrf: str = Form(""), confirm: str = Form("")):
+        actor = admin_post(request, csrf)
+        if confirm != "1":
+            return go(request, "/admin", "Tick the confirmation box before deleting test-mode submissions.")
+        n = store.purge_test_submissions()
+        store.audit(actor, "purge_test", f"deleted {n} test-mode submission(s)")
+        return go(request, "/admin", f"Deleted {n} test-mode submission(s).")
+
+    @app.post("/admin/purge-all")
+    async def purge_all(request: Request, csrf: str = Form(""), confirm: str = Form(""), confirm_text: str = Form("")):
+        actor = admin_post(request, csrf)
+        if confirm != "1" or confirm_text.strip() != "DELETE":
+            return go(request, "/admin", "Tick the confirmation box and type DELETE to purge all submissions.")
+        n = store.purge_all_submissions()
+        store.audit(actor, "purge_all", f"deleted {n} submission(s)")
+        return go(request, "/admin", f"Purged all {n} submission(s). Settings and activity log were kept.")
+
     # ------------------------------------------------------------ submissions
-    def filtered(status: str, group: str, q: str, flagged: str, student: str) -> list[dict]:
+    def filtered(status: str, group: str, q: str, flagged: str, student: str, hide_test: str = "") -> list[dict]:
         return store.search(status=status, group=group, q=q.strip(), email=student.strip().lower(),
-                            flagged=flagged == "1", include_hidden=False)
+                            flagged=flagged == "1", hide_test=hide_test == "1", include_hidden=False)
 
     @app.get("/admin/submissions", response_class=HTMLResponse)
     async def submissions(request: Request, status: str = "", group: str = "", q: str = "",
-                          flagged: str = "", student: str = ""):
+                          flagged: str = "", student: str = "", hide_test: str = ""):
         require_admin(request)
-        subs = filtered(status, group, q, flagged, student)
+        subs = filtered(status, group, q, flagged, student, hide_test)
         qs = str(request.url.query)
         return render(request, "admin/submissions.html", subs=subs, filters=FILTERS, groups=store.groups(),
-                      f=dict(status=status, group=group, q=q, flagged=flagged, student=student),
+                      f=dict(status=status, group=group, q=q, flagged=flagged, student=student, hide_test=hide_test),
                       csv_url="/admin/submissions.csv" + (f"?{qs}" if qs else ""), group_of=group_of)
 
     @app.get("/admin/submissions.csv")
     async def submissions_csv(request: Request, status: str = "", group: str = "", q: str = "",
-                              flagged: str = "", student: str = "", transcripts: str = "1"):
+                              flagged: str = "", student: str = "", hide_test: str = "", transcripts: str = "1"):
         actor = require_admin(request)
-        subs = filtered(status, group, q, flagged, student)
+        subs = filtered(status, group, q, flagged, student, hide_test)
         cols = CSV_COLUMNS if transcripts == "1" else [c for c in CSV_COLUMNS if c != "transcript"]
         buf = io.StringIO()
         w = csv.writer(buf)
@@ -439,11 +488,82 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         store.audit(actor, "void", f"was {sub['status']}" + (f"; {reason}" if reason else ""), sub_id)
         return back(request, sub_id, "Voided. The student can paste a new block.")
 
-    # ------------------------------------------------------------ students & audit
+    # ------------------------------------------------------------ students, codes & audit
     @app.get("/admin/students", response_class=HTMLResponse)
-    async def students(request: Request):
+    async def students(request: Request, hide_test: str = ""):
         require_admin(request)
-        return render(request, "admin/students.html", students=store.student_summary())
+        return render(request, "admin/students.html", students=store.student_summary(hide_test=hide_test == "1"),
+                      hide_test=hide_test)
+
+    @app.get("/admin/codes", response_class=HTMLResponse)
+    async def codes_page(request: Request):
+        require_admin(request)
+        resp = render(request, "admin/codes.html", codes=store.list_access_codes(), generated=[],
+                      error="", msg=request.session.pop("flash", ""))
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.post("/admin/codes/generate", response_class=HTMLResponse)
+    async def generate_codes(request: Request, csrf: str = Form(""), emails: str = Form("")):
+        actor = admin_post(request, csrf)
+        raw = [e.strip().lower() for e in re.split(r"[,\s;]+", emails) if e.strip()]
+        seen: list[str] = list(dict.fromkeys(raw))
+        if not seen:
+            return go(request, "/admin/codes", "Paste at least one student email.")
+        bad = [e for e in seen if not EMAIL_RE.match(e)]
+        if bad:
+            resp = render(request, "admin/codes.html", 400, codes=store.list_access_codes(), generated=[],
+                          error=f"Not a valid email address: {bad[0]}", msg="")
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
+        domain = settings.student_email_domain
+        fixed, extra = auth.admin_emails(app)
+        if domain:
+            wrong_dom = [e for e in seen if not e.endswith("@" + domain) and e not in (fixed | extra)]
+            if wrong_dom:
+                resp = render(request, "admin/codes.html", 400, codes=store.list_access_codes(), generated=[],
+                              error=f"Email must end with @{domain}: {wrong_dom[0]}", msg="")
+                resp.headers["Cache-Control"] = "no-store"
+                return resp
+        generated: list[tuple[str, str]] = []
+        skipped = 0
+        for e in seen:
+            if store.get_access_code(e):
+                skipped += 1
+                continue
+            code = auth.generate_access_code()
+            store.set_access_code(e, auth.hash_access_code(code), actor)
+            generated.append((e, code))
+        if generated:
+            store.audit(actor, "generate_codes", f"{len(generated)} student(s)")
+        msg = f"Generated {len(generated)} code(s)." + (f" Skipped {skipped} who already have a code." if skipped else "")
+        resp = render(request, "admin/codes.html", codes=store.list_access_codes(), generated=generated,
+                      error="", msg=msg)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.post("/admin/codes/reset", response_class=HTMLResponse)
+    async def reset_code(request: Request, csrf: str = Form(""), email: str = Form("")):
+        actor = admin_post(request, csrf)
+        email = email.strip().lower()
+        if not EMAIL_RE.match(email):
+            return go(request, "/admin/codes", "Invalid email address.")
+        code = auth.generate_access_code()
+        store.set_access_code(email, auth.hash_access_code(code), actor)
+        store.audit(actor, "reset_code", email)
+        resp = render(request, "admin/codes.html", codes=store.list_access_codes(), generated=[(email, code)],
+                      error="", msg=f"Generated a new code for {email}. Any previous session was invalidated.")
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.post("/admin/codes/revoke")
+    async def revoke_code(request: Request, csrf: str = Form(""), email: str = Form("")):
+        actor = admin_post(request, csrf)
+        email = email.strip().lower()
+        if store.delete_access_code(email):
+            store.audit(actor, "revoke_code", email)
+            return go(request, "/admin/codes", f"Revoked access code for {email}.")
+        return go(request, "/admin/codes", "No code found for that email.")
 
     @app.get("/admin/audit", response_class=HTMLResponse)
     async def audit_page(request: Request):

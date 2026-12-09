@@ -1,7 +1,9 @@
 """SQLite storage for submissions."""
 from __future__ import annotations
 
+import os
 import sqlite3
+import tempfile
 import threading
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -63,6 +65,14 @@ CREATE TABLE IF NOT EXISTS audit_log (
     sub_id  INTEGER,
     detail  TEXT NOT NULL DEFAULT ''
 );
+-- Per-student access codes (SSO_MODE=codes). Only salted PBKDF2-SHA256 hashes are stored, never plaintext.
+CREATE TABLE IF NOT EXISTS access_codes (
+    email        TEXT PRIMARY KEY,
+    code_hash    TEXT NOT NULL,
+    created_at   TEXT NOT NULL,
+    created_by   TEXT NOT NULL,
+    last_used_at TEXT
+);
 """
 
 # Columns added after the first release. Added on start-up if an older database lacks them.
@@ -86,6 +96,7 @@ DEFAULT_SETTINGS = {
     "mode_changed_at": "",
     "pilot_emails": "",           # publish mode + test sign-in: who may sign in (besides admins)
     "run_tool": "super_sample",   # super_sample | predict_route: SynovAI /execute tool
+    "super_sample_lengths": "",   # comma-separated lengths for super_sample; "" = all class-allowed lengths
 }
 
 # Filter shortcuts in the control panel.
@@ -206,9 +217,62 @@ class Store:
     def delete_secret(self, name: str) -> None:
         self._exec("DELETE FROM secrets WHERE name=?", (name,))
 
+    # ------------------------------------------------------------ per-student access codes (hashed)
+    def get_access_code(self, email: str) -> Optional[dict]:
+        row = self._exec("SELECT * FROM access_codes WHERE email=?", (email.strip().lower(),)).fetchone()
+        return dict(row) if row else None
+
+    def list_access_codes(self) -> list[dict]:
+        rows = self._exec("SELECT email, created_at, created_by, last_used_at FROM access_codes ORDER BY email").fetchall()
+        return [dict(r) for r in rows]
+
+    def set_access_code(self, email: str, code_hash: str, actor: str) -> None:
+        self._exec("INSERT INTO access_codes (email, code_hash, created_at, created_by, last_used_at) "
+                   "VALUES (?, ?, ?, ?, NULL) "
+                   "ON CONFLICT(email) DO UPDATE SET code_hash=excluded.code_hash, "
+                   "created_at=excluded.created_at, created_by=excluded.created_by, last_used_at=NULL",
+                   (email.strip().lower(), code_hash, now_iso(), actor))
+
+    def mark_access_code_used(self, email: str) -> None:
+        self._exec("UPDATE access_codes SET last_used_at=? WHERE email=?", (now_iso(), email.strip().lower()))
+
+    def delete_access_code(self, email: str) -> int:
+        return self._exec("DELETE FROM access_codes WHERE email=?", (email.strip().lower(),)).rowcount
+
     def count_active(self, run_mode: str) -> int:
         return self._exec("SELECT COUNT(*) FROM submissions WHERE status IN ('submitting','queued','running') "
                           "AND COALESCE(run_mode, 'mock')=?", (run_mode,)).fetchone()[0]
+
+    def count_test_submissions(self) -> int:
+        return self._exec("SELECT COUNT(*) FROM submissions WHERE COALESCE(run_mode, 'mock')='mock'").fetchone()[0]
+
+    def count_all_submissions(self) -> int:
+        return self._exec("SELECT COUNT(*) FROM submissions").fetchone()[0]
+
+    def purge_test_submissions(self) -> int:
+        return self._exec("DELETE FROM submissions WHERE COALESCE(run_mode, 'mock')='mock'").rowcount
+
+    def purge_all_submissions(self) -> int:
+        return self._exec("DELETE FROM submissions").rowcount
+
+    def backup_bytes(self) -> bytes:
+        """Consistent point-in-time SQLite backup using SQLite's online backup API."""
+        fd, tmp_path = tempfile.mkstemp(suffix=".db")
+        os.close(fd)
+        try:
+            dst = sqlite3.connect(tmp_path)
+            try:
+                with self._lock:
+                    self._conn.backup(dst)
+            finally:
+                dst.close()
+            with open(tmp_path, "rb") as f:
+                return f.read()
+        finally:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
 
     # ------------------------------------------------------------ audit log
     def audit(self, actor: str, action: str, detail: str = "", sub_id: Optional[int] = None) -> None:
@@ -225,7 +289,8 @@ class Store:
 
     # ------------------------------------------------------------ control panel queries
     def search(self, *, status: str = "", group: str = "", q: str = "", email: str = "",
-               include_hidden: bool = False, flagged: bool = False, limit: int = 1000) -> list[dict]:
+               include_hidden: bool = False, flagged: bool = False, hide_test: bool = False,
+               limit: int = 1000) -> list[dict]:
         where, args = [], []
         if status in STATUS_GROUPS:
             where.append(f"status IN ({','.join('?' * len(STATUS_GROUPS[status]))})")
@@ -243,6 +308,8 @@ class Store:
             args.append(email)
         if flagged:
             where.append("flagged=1")
+        if hide_test:
+            where.append("COALESCE(run_mode, 'mock')='live'")
         if q:
             like = f"%{q.lower()}%"
             where.append("(LOWER(sso_email) LIKE ? OR LOWER(molecule_name) LIKE ? OR LOWER(smiles) LIKE ? "
@@ -265,8 +332,9 @@ class Store:
             "FROM submissions WHERE status NOT IN ('draft','cancelled') ORDER BY g").fetchall()
         return [r["g"] for r in rows if r["g"]]
 
-    def student_summary(self) -> list[dict]:
-        rows = self._exec("""
+    def student_summary(self, *, hide_test: bool = False) -> list[dict]:
+        extra = " AND COALESCE(run_mode, 'mock')='live'" if hide_test else ""
+        rows = self._exec(f"""
             SELECT sso_email,
                    COALESCE(MAX(NULLIF(synovai_group,'')), MAX(NULLIF(bridge_group,''))) AS grp,
                    SUM(CASE WHEN job_id IS NOT NULL THEN 1 ELSE 0 END) AS runs_sent,
@@ -276,6 +344,6 @@ class Store:
                    SUM(CASE WHEN status IN ('failed','refused','submit_unknown') THEN 1 ELSE 0 END) AS problems,
                    SUM(CASE WHEN status='draft' THEN 1 ELSE 0 END) AS drafts,
                    MAX(created_at) AS last_activity
-            FROM submissions WHERE status!='cancelled'
+            FROM submissions WHERE status!='cancelled'{extra}
             GROUP BY sso_email ORDER BY sso_email""").fetchall()
         return [dict(r) for r in rows]

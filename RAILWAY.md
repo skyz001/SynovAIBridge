@@ -65,6 +65,7 @@ Check it's healthy: `https://<your-domain>/health` should show `"ok": true`.
 - **Simulated runs live in memory.** A redeploy or restart forgets mock jobs and run counts. Jobs that were still running then show "Run failed: SynovAI no longer knows this job." That's the mock, not a bug.
 - **Keep one replica.** The rate limiter and the mock are in memory; `railway.json` already sets 1.
 - **PubChem name check** requires outbound HTTPS access to PubChem, which works from Railway.
+- **Switching to per-student access codes (no IT setup needed):** set `SSO_MODE=codes` and `ADMIN_LOGIN_PASSWORD` (8+ characters, for instructors) in Railway Variables, then remove `TEST_LOGIN_PASSWORD`. Open `/admin/codes` to paste your class roster and generate unique personal codes (stored only as salted hashes) with a one-time CSV download.
 - **Switching to Huntington SSO:** once IT sends the app registration, set `SSO_MODE=oidc`, `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID` and `ENTRA_CLIENT_SECRET` in Variables (never commit the secret to git). The redirect URI IT registers must be `https://<your-domain>/auth/callback`. If you add a custom domain, set `ENTRA_REDIRECT_URI=https://<custom-domain>/auth/callback` and ask IT to add it too. You can then remove `TEST_LOGIN_PASSWORD`.
 - **Publish mode before SSO:** switch it in the control panel. Until Huntington SSO is on, only admins and the emails invited in the panel can sign in, so students can't spend each other's runs.
 - Railway needs a paid plan or trial credit; this app is small (one process, ~250 MB RAM).

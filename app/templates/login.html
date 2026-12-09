@@ -4,13 +4,22 @@
 <h1>Sign in</h1>
 <div class="card">
 {% if settings.sso_mode == 'dev' %}
-  <p>This is the <strong>test sign-in</strong>. Real use will go through Huntington SSO.</p>
+  <p>This is the <strong>test sign-in</strong>. Real use will go through access codes or Huntington SSO.</p>
   {% if error %}<div class="msg bad">{{ error }}</div>{% endif %}
   <form method="post" action="/login">
     <label>Email<br><input type="email" name="email" required autofocus placeholder="jdoe@huntington.edu" style="width:320px"></label>
     {% if settings.test_login_password %}<p><label>Test password<br><input type="password" name="password" required style="width:320px;font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)"></label></p>{% endif %}
     <p><button>Sign in</button></p>
   </form>
+{% elif settings.sso_mode == 'codes' %}
+  <p>Sign in with your {% if settings.student_email_domain %}<strong>@{{ settings.student_email_domain }}</strong> {% endif %}email and the personal access code from your instructor.</p>
+  {% if error %}<div class="msg bad">{{ error }}</div>{% endif %}
+  <form method="post" action="/login">
+    <label>Email<br><input type="email" name="email" required autofocus placeholder="jdoe@huntington.edu" style="width:320px"></label>
+    <p><label>Access code<br><input type="password" name="password" required autocomplete="one-time-code" placeholder="XXXX-XXXX" style="width:320px"></label></p>
+    <p><button>Sign in</button></p>
+  </form>
+  <p class="muted">Lost your code? Ask your instructor to reset it in the control panel.</p>
 {% else %}
   {% if error %}<div class="msg bad">{{ error }}</div>{% endif %}
   <p>Use your Huntington Microsoft account (the one you use for email).</p>

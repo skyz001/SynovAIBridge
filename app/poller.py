@@ -9,6 +9,8 @@ import asyncio
 import json
 import logging
 import time
+from dataclasses import dataclass
+from typing import Optional
 
 from .store import Store, now_iso
 from .synovai import SynovAIError
@@ -16,6 +18,37 @@ from .synovai import SynovAIError
 log = logging.getLogger(__name__)
 RESERVE = 10
 TICK_SECONDS = 5
+
+
+def _ago(ts: Optional[float]) -> str:
+    if ts is None:
+        return ""
+    secs = max(0, int(time.time() - ts))
+    if secs < 60:
+        return f"{secs}s ago"
+    mins, rem = divmod(secs, 60)
+    if mins < 60:
+        return f"{mins}m {rem}s ago" if rem else f"{mins}m ago"
+    hrs, mins = divmod(mins, 60)
+    return f"{hrs}h {mins}m ago"
+
+
+@dataclass
+class PollerStatus:
+    running: bool = False
+    last_check_at: Optional[float] = None
+    last_calls: int = 0
+    last_error: str = ""
+    last_error_at: Optional[float] = None
+
+    def summary(self) -> dict:
+        return {
+            "running": self.running,
+            "last_check_ago": _ago(self.last_check_at),
+            "last_calls": self.last_calls,
+            "last_error": self.last_error,
+            "last_error_ago": _ago(self.last_error_at),
+        }
 
 
 def apply_job(store: Store, sub: dict, job: dict) -> None:
@@ -40,10 +73,12 @@ def _mode(sub: dict) -> str:
     return sub.get("run_mode") or "mock"
 
 
-async def poll_once(store: Store, bridge, job_every: float, approval_every: float) -> int:
+async def poll_once(store: Store, bridge, job_every: float, approval_every: float,
+                    status: Optional[PollerStatus] = None) -> int:
     """Check due jobs and approvals. Each submission is checked with the client for the mode it was
     made in (simulated or real SynovAI), so switching modes never sends a test job to SynovAI."""
     calls = 0
+    had_error = False
     now = time.time()
     for sub in store.due_job_polls(now - job_every):
         client = bridge.client_for(_mode(sub))
@@ -55,6 +90,10 @@ async def poll_once(store: Store, bridge, job_every: float, approval_every: floa
             apply_job(store, sub, job)
         except SynovAIError as exc:
             calls += 1
+            had_error = True
+            if status is not None:
+                status.last_error = f"{exc.code}: {exc.message}"
+                status.last_error_at = time.time()
             store.update(sub["id"], last_job_poll=time.time())
             log.warning("poll job for submission %s: %s", sub["id"], exc.code)
             if exc.http_status == 404:
@@ -71,6 +110,10 @@ async def poll_once(store: Store, bridge, job_every: float, approval_every: floa
             calls += 1
         except SynovAIError as exc:
             calls += 1
+            had_error = True
+            if status is not None:
+                status.last_error = f"{exc.code}: {exc.message}"
+                status.last_error_at = time.time()
             log.warning("approval check for %s: %s", sub["id"], exc.code)
             store.mark_approval_checked(email, time.time(), mode)
             continue
@@ -78,15 +121,31 @@ async def poll_once(store: Store, bridge, job_every: float, approval_every: floa
             if (p.get("group") or {}).get("locked"):
                 store.approve_project(email, p.get("id"), mode)
         store.mark_approval_checked(email, time.time(), mode)
+    if status is not None:
+        status.last_check_at = time.time()
+        status.last_calls = calls
+        if calls > 0 and not had_error:
+            status.last_error = ""
+            status.last_error_at = None
     return calls
 
 
-async def run_forever(store: Store, bridge, job_every: float, approval_every: float) -> None:
-    while True:
-        try:
-            await poll_once(store, bridge, job_every, approval_every)
-        except asyncio.CancelledError:
-            raise
-        except Exception:  # keep the poller alive no matter what
-            log.exception("poller error")
-        await asyncio.sleep(TICK_SECONDS)
+async def run_forever(store: Store, bridge, job_every: float, approval_every: float,
+                      status: Optional[PollerStatus] = None) -> None:
+    if status is not None:
+        status.running = True
+    try:
+        while True:
+            try:
+                await poll_once(store, bridge, job_every, approval_every, status=status)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # keep the poller alive no matter what
+                log.exception("poller error")
+                if status is not None:
+                    status.last_error = f"{type(exc).__name__}: {exc}"
+                    status.last_error_at = time.time()
+            await asyncio.sleep(TICK_SECONDS)
+    finally:
+        if status is not None:
+            status.running = False

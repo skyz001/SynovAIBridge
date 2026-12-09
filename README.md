@@ -80,6 +80,15 @@ Never put the key in code or commit it to git.
 | `app/auth.py` | Session, test sign-in, CSRF |
 | `app/entra.py` | Huntington SSO through Microsoft Entra ID (OIDC code flow + PKCE) |
 
+## Per-student access codes (`SSO_MODE=codes`)
+
+If Microsoft Entra SSO isn't set up, set `SSO_MODE=codes` and `ADMIN_LOGIN_PASSWORD` (8+ characters) in the server's environment:
+
+- Instructors sign in with their email and `ADMIN_LOGIN_PASSWORD` and open `/admin/codes` to paste the class roster and generate a unique 8-character code (`XXXX-XXXX`) per student.
+- Codes are stored only as salted PBKDF2-SHA256 hashes (never plaintext) and shown once with a CSV download/copy/print view.
+- Resetting a student's code immediately invalidates any prior session for that student; revoking signs them out immediately.
+- Failed sign-in attempts are rate-limited per IP and per email.
+
 ## Huntington SSO (Microsoft Entra ID)
 
 Set `SSO_MODE=oidc` plus `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET` from IT's app registration. The redirect URI registered with IT must be `https://<host>/auth/callback`; on Railway it's worked out from `RAILWAY_PUBLIC_DOMAIN`, otherwise set `ENTRA_REDIRECT_URI`.
@@ -107,6 +116,8 @@ For the people in `INSTRUCTOR_EMAILS` (plus anyone they add in the panel):
 - **Submission detail**: drawing, name check, SMILES/InChIKey, SynovAI job status, links and raw result, the transcript as a chat, the exact pasted block, private notes, a follow-up flag, other submissions of the same molecule.
 - **Fixes**: check one job now, link a SynovAI job to an "unclear whether it was sent" submission, void a draft/refused/failed/unclear submission so the student can resubmit.
 - **Students**: runs sent, in progress, done, approved, problems per student.
+- **Run method**: toggle between `super_sample` (default, with optional instructor-configured route lengths) and `predict_route`.
+- **Data & backups**: one-click SQLite `.db` backup download, hide/delete test-mode runs, and end-of-semester submission purge.
 - **Activity log** of every change made in the panel.
 
 Panel settings live in the database, so they survive restarts if the database does (see RAILWAY.md, step 4).
@@ -120,7 +131,3 @@ The student status page and the panel's submission page show every route SynovAI
 Steps that break the lab's hard rules are **flagged, never hidden**, with "Dr. Baker will review this step": metal-catalysed reductions that need H2 gas (Pd, Pt, Ni, Rh, Ru, Ir; not flagged with a transfer-hydrogenation donor such as ammonium formate), pyrophorics (organolithiums, organoaluminums, dialkylzincs, LiAlH4), explosive groups (azides, diazo, perchlorates, polynitro, peroxides other than H2O2/mCPBA, acetylides) and lethal gases (HCN and cyanide salts, phosgene and its sources, Cl2, CO, H2S...). These are hints for the instructor review, not a safety system. Rules live in `app/explain.py` (`step_flags`, `hazards_of`).
 
 In mock mode the simulated backend returns a made-up two-step route in the same shape so the page can be tried.
-
-## Not built yet
-
-Data retention.

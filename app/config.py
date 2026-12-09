@@ -31,6 +31,7 @@ class Settings:
     student_email_domain: str = "huntington.edu"
     session_secret: str = field(default="change-me", repr=False)
     test_login_password: str = field(default="", repr=False)  # shared password for the test sign-in
+    admin_login_password: str = field(default="", repr=False)  # instructor password when SSO_MODE=codes
     entra_tenant_id: str = ""
     entra_client_id: str = ""
     entra_client_secret: str = field(default="", repr=False)  # never printed
@@ -53,8 +54,8 @@ class Settings:
     def validate(self) -> None:
         if self.synovai_mode not in ("mock", "live"):
             raise RuntimeError("SYNOVAI_MODE must be 'mock' or 'live'")
-        if self.sso_mode not in ("dev", "oidc"):
-            raise RuntimeError("SSO_MODE must be 'dev' or 'oidc'")
+        if self.sso_mode not in ("dev", "codes", "oidc"):
+            raise RuntimeError("SSO_MODE must be 'dev', 'codes' or 'oidc'")
         if self.name_check not in ("warn", "block", "off"):
             raise RuntimeError("NAME_CHECK must be warn, block or off")
         # SYNOVAI_MODE is only the starting mode; the control panel switches it. Publish (live) mode
@@ -68,6 +69,13 @@ class Settings:
                 raise RuntimeError("Public deploy: set SESSION_SECRET to a long random value")
             if self.sso_mode == "dev" and len(self.test_login_password) < 8:
                 raise RuntimeError("Public deploy with the test sign-in: set TEST_LOGIN_PASSWORD (8+ characters)")
+            if self.sso_mode == "codes" and len(self.admin_login_password or self.test_login_password) < 8:
+                raise RuntimeError("Public deploy with SSO_MODE=codes: set ADMIN_LOGIN_PASSWORD (8+ characters)")
+        if self.sso_mode == "codes":
+            if self.session_secret in ("", "change-me"):
+                raise RuntimeError("SSO_MODE=codes: set SESSION_SECRET to a long random value")
+            if not (self.admin_login_password or self.test_login_password):
+                raise RuntimeError("SSO_MODE=codes needs ADMIN_LOGIN_PASSWORD (for instructor sign-in)")
         if self.sso_mode == "oidc":
             missing = [n for n, v in (("ENTRA_TENANT_ID", self.entra_tenant_id),
                                       ("ENTRA_CLIENT_ID", self.entra_client_id),
@@ -110,6 +118,7 @@ def load_settings(env_file: str | os.PathLike | None = None, **overrides) -> Set
         student_email_domain=e("STUDENT_EMAIL_DOMAIN", "huntington.edu").strip().lower(),
         session_secret=e("SESSION_SECRET", "change-me"),
         test_login_password=e("TEST_LOGIN_PASSWORD", ""),
+        admin_login_password=e("ADMIN_LOGIN_PASSWORD", ""),
         entra_tenant_id=e("ENTRA_TENANT_ID", "").strip(),
         entra_client_id=e("ENTRA_CLIENT_ID", "").strip(),
         entra_client_secret=e("ENTRA_CLIENT_SECRET", "").strip(),

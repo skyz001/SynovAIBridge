@@ -15,6 +15,7 @@
     <label>Group<br><select name="group"><option value="">All groups</option>
       {% for g in groups %}<option {% if f.group == g %}selected{% endif %}>{{ g }}</option>{% endfor %}</select></label>
     <label><input type="checkbox" name="flagged" value="1" {% if f.flagged == '1' %}checked{% endif %}> Flagged only</label>
+    <label><input type="checkbox" name="hide_test" value="1" {% if f.hide_test == '1' %}checked{% endif %}> Hide test runs</label>
     {% if f.student %}<input type="hidden" name="student" value="{{ f.student }}">{% endif %}
     <button>Filter</button>
     <a href="/admin/submissions">Clear</a>

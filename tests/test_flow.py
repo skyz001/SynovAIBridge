@@ -293,22 +293,24 @@ def test_mol_image_needs_login(env):
 def test_super_sample_default_flow_and_limit(ss_env):
     c, app, mock, clock = ss_env
     assert app.state.store.setting("run_tool") == "super_sample"
+    # Instructor restricts SuperSample sweep to 2 and 4 steps
+    pcsrf = login(c, "prof@huntington.edu")
+    c.post("/admin/run-tool", data={"csrf": pcsrf, "run_tool": "super_sample", "super_sample_lengths": "4, 2"})
+    assert app.state.store.setting("super_sample_lengths") == "2,4"
+
     csrf = login(c)
-    # Route length 3 is not in [2, 4, 7], but SuperSample sweeps allowed lengths without warning.
+    # Route length 3 is not in [2, 4, 7], but SuperSample sweeps instructor-configured lengths without warning.
     r = paste(c, csrf, make_block(steps="3"))
     assert "/confirm/" in str(r.url) and "SuperSample" in r.text and "1 SuperSample run(s) left" in r.text
-    assert "isn&#39;t allowed" not in r.text
+    assert "2, 4 steps" in r.text and "isn&#39;t allowed" not in r.text
+    assert "Open in MolView" in r.text and "Copy SMILES" in r.text
     sid = sub_id(r)
 
-    # Must pick at least one allowed length
+    # Submit SuperSample (server enforces configured lengths [2, 4])
     r = c.post(f"/confirm/{sid}", data={"class_project": "mockproj001", "csrf": csrf})
-    assert r.status_code == 400 and ("POST", "/execute") not in mock.calls
-    r = c.post(f"/confirm/{sid}", data={"lengths": [3], "class_project": "mockproj001", "csrf": csrf})
-    assert r.status_code == 400 and ("POST", "/execute") not in mock.calls
-
-    # Submit SuperSample with lengths [2, 4]
-    r = c.post(f"/confirm/{sid}", data={"lengths": [4, 2], "class_project": "mockproj001", "csrf": csrf})
     assert "/status/" in str(r.url) and "SuperSample" in r.text and "2, 4 steps" in r.text
+    assert "usually takes several minutes" in r.text and "elapsed:" in r.text
+    assert "Open in MolView" in r.text and "Copy SMILES" in r.text
     job = next(iter(mock.jobs.values()))
     assert job.tool == "super_sample" and job.lengths == [2, 4]
     sub = app.state.store.get(sid)

@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% set page = 'codes' %}
+{% block title %}Access codes · SynBBAIbridge{% endblock %}
+{% block main_class %}wide{% endblock %}
+{% block body %}
+<h1>Student access codes</h1>
+{% include "admin/_nav.html" %}
+{% if error %}<div class="msg bad">{{ error }}</div>{% endif %}
+{% if settings.sso_mode != 'codes' %}
+<div class="msg warn">Sign-in is currently <code>SSO_MODE={{ settings.sso_mode }}</code>. You can generate codes ahead of time here; to require them on the sign-in page, set <code>SSO_MODE=codes</code> and <code>ADMIN_LOGIN_PASSWORD</code> in Railway Variables.</div>
+{% elif not settings.admin_login_password %}
+<div class="msg warn">Set <code>ADMIN_LOGIN_PASSWORD</code> in Railway Variables so instructors don't share the old <code>TEST_LOGIN_PASSWORD</code>.</div>
+{% endif %}
+
+{% if generated %}
+<div class="card" id="new-codes" style="border-color:var(--ok)">
+  <h2>New access codes — shown once</h2>
+  <p class="muted">Codes are stored only as salted hashes on the server and cannot be viewed again after you leave this page. Download the CSV or copy them now to distribute to students.</p>
+  <p class="inline">
+    <button type="button" onclick="downloadCodesCsv()">Download CSV</button>
+    <button type="button" class="secondary" onclick="copyCodesTable(this)">Copy table</button>
+    <button type="button" class="secondary" onclick="window.print()">Print</button>
+  </p>
+  <table class="list" id="generated-table">
+    <tr><th>Student email</th><th>Access code</th></tr>
+    {% for email, code in generated %}
+    <tr data-email="{{ email }}" data-code="{{ code }}"><td>{{ email }}</td><td class="mono"><strong>{{ code }}</strong></td></tr>
+    {% endfor %}
+  </table>
+</div>
+<script>
+function getGeneratedRows(){return Array.from(document.querySelectorAll("#generated-table tr[data-email]")).map(function(tr){return [tr.dataset.email,tr.dataset.code];});}
+function downloadCodesCsv(){
+  var lines=["email,access_code"].concat(getGeneratedRows().map(function(r){return r.join(",");}));
+  var blob=new Blob([lines.join("\n")+"\n"],{type:"text/csv;charset=utf-8"});
+  var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="synbbaibridge-access-codes.csv";a.click();
+}
+function copyCodesTable(btn){
+  var text=getGeneratedRows().map(function(r){return r[0]+"\t"+r[1];}).join("\n");
+  if(!navigator.clipboard)return;
+  navigator.clipboard.writeText(text).then(function(){var old=btn.textContent;btn.textContent="Copied";setTimeout(function(){btn.textContent=old;},1400);});
+}
+</script>
+{% endif %}
+
+<div class="card">
+  <h2>Add students &amp; generate codes</h2>
+  <p class="muted">Paste student emails (one per line, or comma-separated). Students who already have a code are skipped so their existing code keeps working.</p>
+  <form method="post" action="/admin/codes/generate">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <textarea name="emails" style="min-height:140px" required placeholder="jdoe@huntington.edu&#10;asmith@huntington.edu"></textarea>
+    <p><button>Generate access codes</button></p>
+  </form>
+</div>
+
+<div class="card scroll">
+  <h2>Active roster ({{ codes|length }})</h2>
+  <p class="muted">Resetting a code creates a new one and immediately signs out any existing session for that student. Revoking removes access immediately.</p>
+  <table class="list">
+    <tr><th>Student</th><th>Created (UTC)</th><th>Created by</th><th>Last sign-in</th><th>Actions</th></tr>
+    {% for c in codes %}
+    <tr>
+      <td>{{ c.email }}</td>
+      <td class="muted">{{ c.created_at[:16] | replace('T',' ') }}</td>
+      <td class="muted">{{ c.created_by }}</td>
+      <td class="muted">{{ (c.last_used_at[:16] | replace('T',' ')) if c.last_used_at else 'Never' }}</td>
+      <td class="inline">
+        <form method="post" action="/admin/codes/reset"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="email" value="{{ c.email }}"><button class="secondary" style="padding:3px 10px">Reset code</button></form>
+        <form method="post" action="/admin/codes/revoke"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="email" value="{{ c.email }}"><button class="secondary" style="padding:3px 10px">Revoke</button></form>
+      </td>
+    </tr>
+    {% else %}<tr><td colspan="5" class="muted">No student access codes yet.</td></tr>{% endfor %}
+  </table>
+</div>
+{% endblock %}

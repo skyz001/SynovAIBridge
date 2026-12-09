@@ -11,7 +11,7 @@
     <table>
       <tr><th>Molecule</th><td><strong>{{ sub.molecule_name }}</strong></td></tr>
       <tr><th>Formula</th><td>{{ sub.formula }}</td></tr>
-      <tr><th>SMILES</th><td class="mono">{{ sub.canonical_smiles }}</td></tr>
+      <tr><th>SMILES</th><td><span class="mono">{{ sub.canonical_smiles }}</span><br><span class="smiles-tools"><button type="button" class="smbtn" data-copy="{{ sub.canonical_smiles }}" onclick="copySmiles(this)">Copy SMILES</button><a href="{{ sub.canonical_smiles | molview_url }}" target="_blank" rel="noopener">Open in MolView</a></span></td></tr>
       <tr><th>Name check</th><td>{% if sub.name_check == 'match' %}<span class="pill done">Matches name</span>{% elif sub.name_check == 'skipped' %}<span class="pill">Not checked</span>{% else %}<span class="pill queued">Check drawing</span>{% endif %}</td></tr>
       <tr><th>Group</th><td>{{ sub.bridge_group or sub.synovai_group or sub.block_group }}{% if sub.synovai_group and sub.bridge_group and sub.synovai_group != sub.bridge_group %} <span class="muted">(SynovAI: {{ sub.synovai_group }})</span>{% endif %}</td></tr>
       <tr><th>Class</th><td>{{ class_name }}</td></tr>
@@ -29,9 +29,8 @@
     {% endif %}
     {% if run_tool == 'super_sample' %}
       <p><strong>Run method:</strong> SuperSample (parameter sweep)</p>
-      <p>Route lengths to sweep<br>
-        <span class="inline" style="margin-top:4px">{% for n in allowed_lengths %}<label><input type="checkbox" name="lengths" value="{{ n }}" checked> {{ n }} steps</label>{% endfor %}</span>
-        <br><span class="muted">Sweeps parameter permutations across the selected lengths and merges unique routes into one job.</span></p>
+      <p><strong>Route lengths to sweep:</strong> {{ sweep_lengths | join(', ') }} steps
+        <br><span class="muted">Set by your instructor. Sweeps parameter permutations across these lengths and merges unique routes into one job.</span></p>
     {% else %}
       <p><label>Target route length (steps)<br><select name="route_steps">{% for n in allowed_lengths %}<option value="{{ n }}" {% if n == default_steps %}selected{% endif %}>{{ n }} steps{% if n == sub.route_steps %} (from the bot){% endif %}</option>{% endfor %}</select></label>
         <br><span class="muted">A target, not a hard limit; routes can come back longer.</span></p>

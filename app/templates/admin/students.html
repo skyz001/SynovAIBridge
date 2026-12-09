@@ -6,7 +6,10 @@
 <h1>Students</h1>
 {% include "admin/_nav.html" %}
 <div class="card scroll">
-<p class="muted">Counts from the bridge's records. SynovAI's own run limits are what decide whether a student can submit again.</p>
+<div class="inline" style="justify-content:space-between;margin-bottom:8px">
+<p class="muted" style="margin:0">Counts from the bridge's records. SynovAI's own run limits are what decide whether a student can submit again.</p>
+{% if hide_test == '1' %}<a href="/admin/students">Show test-mode runs</a>{% else %}<a href="/admin/students?hide_test=1">Hide test-mode runs</a>{% endif %}
+</div>
 <table class="list">
 <tr><th>Student</th><th>Group</th><th>Runs sent</th><th>In progress</th><th>Done</th><th>Approved</th><th>Problems</th><th>Unsent drafts</th><th>Last activity</th></tr>
 {% for s in students %}

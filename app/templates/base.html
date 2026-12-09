@@ -48,6 +48,7 @@ table.list th{width:auto;white-space:nowrap}table.list td{font-size:.95rem}.scro
 .molfig figcaption{font-size:.8rem;color:var(--muted);max-width:220px;overflow-wrap:anywhere}.molrow .arrow,.molrow .plus{font-size:1.4rem;color:var(--muted);padding:0 2px}
 table.rtable th{width:30%;font-size:.9rem}table.rtable td{font-size:.95rem}.chem{border-bottom:1px dotted var(--muted);cursor:help}.rflag{font-size:.93rem}
 .steps{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}.steps span{padding:4px 10px;border-radius:999px;border:1px solid var(--line);font-size:.85rem;color:var(--muted)}.steps span.on{border-color:var(--accent);color:var(--accent);font-weight:600}
+.smiles-tools{display:inline-flex;gap:8px;align-items:center;margin-top:4px;font-size:.85rem}.smbtn{padding:2px 8px;font-size:.8rem;font-weight:600;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--accent);cursor:pointer}
 </style>
 </head>
 <body>
@@ -63,5 +64,8 @@ table.rtable th{width:30%;font-size:.9rem}table.rtable td{font-size:.95rem}.chem
     <form method="post" action="/logout"><button class="secondary" style="padding:4px 10px;margin-left:8px">Sign out</button></form></span>{% endif %}
 </header>
 <main class="{% block main_class %}{% endblock %}">{% block body %}{% endblock %}</main>
+<script>
+function copySmiles(btn){var t=btn.dataset.copy||"";if(!navigator.clipboard)return;navigator.clipboard.writeText(t).then(function(){var old=btn.textContent;btn.textContent="Copied";setTimeout(function(){btn.textContent=old;},1400);});}
+</script>
 </body>
 </html>

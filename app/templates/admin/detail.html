@@ -19,7 +19,8 @@
       {% if sub.block_group and sub.block_group != group_of(sub) %}<br><span class="muted">Bot block said {{ sub.block_group }}</span>{% endif %}</td></tr>
     <tr><th>Molecule name</th><td>{{ sub.molecule_name }}</td></tr>
     <tr><th>Formula</th><td>{{ sub.formula or '' }}</td></tr>
-    <tr><th>SMILES (as sent)</th><td class="mono">{{ sub.canonical_smiles or sub.smiles }}</td></tr>
+    {% set smi = sub.canonical_smiles or sub.smiles %}
+    <tr><th>SMILES (as sent)</th><td><span class="mono">{{ smi }}</span><br><span class="smiles-tools"><button type="button" class="smbtn" data-copy="{{ smi }}" onclick="copySmiles(this)">Copy SMILES</button><a href="{{ smi | molview_url }}" target="_blank" rel="noopener">Open in MolView</a></span></td></tr>
     {% if sub.canonical_smiles and sub.canonical_smiles != sub.smiles %}<tr><th>SMILES (from bot)</th><td class="mono">{{ sub.smiles }}</td></tr>{% endif %}
     <tr><th>InChIKey</th><td class="mono">{{ sub.inchikey or '' }}</td></tr>
     <tr><th>Name check</th><td>{% if sub.name_check == 'match' %}<span class="pill done">Name matches structure</span>{% else %}<span class="pill queued">{{ sub.name_check or 'n/a' }}</span>{% endif %}</td></tr>

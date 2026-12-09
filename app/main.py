@@ -5,9 +5,11 @@ import asyncio
 import json
 import logging
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
+from urllib.parse import quote
 
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -26,6 +28,7 @@ from .synovai import RUN_TOOLS, TOOL_LABELS, MockBackend, SynovAIError
 log = logging.getLogger("synbbaibridge")
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 TEMPLATES.env.filters["chemname"] = lambda smi: explain.name_of(smi or "") or explain.formula_of(smi or "")
+TEMPLATES.env.filters["molview_url"] = lambda smi: "https://molview.org/?smiles=" + quote(smi or "", safe="")
 
 STATUS_LABELS = {
     "draft": "Not submitted yet",
@@ -70,6 +73,7 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
                                        runs_per_student=settings.mock_runs_per_student,
                                        super_sample_per_student=settings.mock_super_sample_per_student)
     bridge = Bridge(settings, store, mock, live_backend_factory)
+    poller_status = poller.PollerStatus()
     entra = None
     if settings.sso_mode == "oidc":
         entra = EntraClient(EntraConfig(tenant_id=settings.entra_tenant_id, client_id=settings.entra_client_id,
@@ -82,7 +86,7 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
         task = None
         if start_poller:
             task = asyncio.create_task(poller.run_forever(store, bridge, settings.poll_job_seconds,
-                                                          settings.approval_check_seconds))
+                                                          settings.approval_check_seconds, status=poller_status))
         log.info("SynBBAIbridge started: mode=%s, sign-in=%s", bridge.mode, settings.sso_mode)
         if bridge.live_blocked:
             log.warning("Publish mode is chosen but there is no usable SynovAI key; running in test mode")
@@ -98,6 +102,9 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
                        https_only=settings.public or settings.synovai_mode == "live", max_age=8 * 3600)
     app.state.settings, app.state.store, app.state.bridge = settings, store, bridge
     app.state.mock = mock
+    app.state.poller_status = poller_status
+    login_limiter = auth.LoginLimiter()
+    app.state.login_limiter = login_limiter
 
     def render(request: Request, name: str, status_code: int = 200, **ctx):
         ctx.setdefault("panel", store.get_settings())
@@ -132,14 +139,25 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
 
     @app.post("/login", response_class=HTMLResponse)
     async def login(request: Request, email: str = Form(""), password: str = Form("")):
-        if settings.sso_mode != "dev":
+        if settings.sso_mode not in ("dev", "codes"):
             raise HTTPException(404)
         email = email.strip().lower()
-        err = auth.dev_login_error(settings, email, password, auth.test_login_allowed(app))
+        ip = request.client.host if request.client else ""
+        limiter = app.state.login_limiter
+        if limiter.is_limited(ip, email):
+            return render(request, "login.html", 429,
+                          error="Too many failed sign-in attempts. Please wait a few minutes and try again.")
+        code_sig = ""
+        if settings.sso_mode == "codes":
+            err, code_sig = auth.codes_login_error(app, email, password)
+        else:
+            err = auth.dev_login_error(settings, email, password, auth.test_login_allowed(app))
         if err:
+            limiter.record_failure(ip, email)
             await asyncio.sleep(1)  # slow down password guessing
             return render(request, "login.html", 400, error=err)
-        auth.sign_in(request, email)
+        limiter.clear_email(email)
+        auth.sign_in(request, email, code_sig=code_sig)
         return RedirectResponse("/submit", 303)
 
     @app.get("/sso/start")
@@ -228,17 +246,18 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
         sub = own(request, sub_id)
         if sub["status"] != "draft":
             return RedirectResponse(f"/status/{sub_id}", 303)
-        return render(request, "confirm.html", **confirm_ctx(sub), error=None)
+        panel = store.get_settings()
+        return render(request, "confirm.html", **confirm_ctx(sub, panel.get("super_sample_lengths", "")), error=None)
 
     @app.post("/confirm/{sub_id}", response_class=HTMLResponse)
     async def confirm(request: Request, sub_id: int, route_steps: Optional[int] = Form(None),
-                      lengths: list[int] = Form([]), class_project: str = Form(""), csrf: str = Form("")):
+                      class_project: str = Form(""), csrf: str = Form("")):
         sub = own(request, sub_id)
         auth.check_csrf(request, csrf)
         if sub["sso_email"] != auth.current_email(request):
             raise HTTPException(403, "Only the student can submit their own block.")
-        ctx = confirm_ctx(sub)
         panel = store.get_settings()
+        ctx = confirm_ctx(sub, panel.get("super_sample_lengths", ""))
         if panel["submissions_open"] != "1":
             return render(request, "confirm.html", 409, **ctx, error=panel["closed_message"])
         if (sub.get("run_mode") or "mock") != bridge.mode:
@@ -256,10 +275,7 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
                                   "Nothing was sent. Press Check my submission again to continue."])
         selected_lengths: list[int] = []
         if tool == "super_sample":
-            if not lengths or any(n not in ctx["allowed_lengths"] for n in lengths):
-                return render(request, "confirm.html", 400, **ctx,
-                              error="Choose at least one allowed route length to sweep.")
-            selected_lengths = sorted(set(lengths))
+            selected_lengths = ctx["sweep_lengths"]
             steps_to_store = sub["route_steps"]
         else:
             if route_steps is None or route_steps not in ctx["allowed_lengths"]:
@@ -295,7 +311,8 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
                 store.update(sub_id, status="draft")
                 if exc.retry_after:
                     msg += f" Try again in about {int(exc.retry_after) + 1} seconds."
-                return render(request, "confirm.html", 409, **confirm_ctx(store.get(sub_id)), error=msg)
+                return render(request, "confirm.html", 409,
+                              **confirm_ctx(store.get(sub_id), panel.get("super_sample_lengths", "")), error=msg)
             store.update(sub_id, status="refused", error_code=exc.code, error_text=msg, finished_at=now_iso())
             return RedirectResponse(f"/status/{sub_id}", 303)
 
@@ -318,7 +335,7 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
             return RedirectResponse(f"/confirm/{sub_id}", 303)
         # This page only reads the database; the background poller talks to SynovAI.
         routes = explain.parse_result(sub.get("job_result")) if sub["status"] in ("done", "approved") else None
-        return render(request, "status.html", sub=sub, routes=routes)
+        return render(request, "status.html", sub=sub, routes=routes, elapsed=elapsed_text(sub.get("submitted_at")))
 
     @app.get("/mol.svg")
     async def mol_image(request: Request, s: str = ""):
@@ -329,7 +346,8 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
             raise HTTPException(404, "Unreadable structure")
         return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "private, max-age=86400"})
 
-    admin.add_routes(app, store=store, bridge=bridge, settings=settings, render=render, svg=_svg)
+    admin.add_routes(app, store=store, bridge=bridge, settings=settings, render=render, svg=_svg,
+                     poller_status=poller_status)
 
     # ------------------------------------------------------------ test-mode helpers (gone in publish mode)
     def require_test_mode(request: Request) -> None:
@@ -353,7 +371,7 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
     async def mock_poll(request: Request, csrf: str = Form("")):
         require_test_mode(request)
         auth.check_csrf(request, csrf)
-        await poller.poll_once(store, bridge, 0, 0)
+        await poller.poll_once(store, bridge, 0, 0, status=poller_status)
         return RedirectResponse("/dev/mock", 303)
 
     return app
@@ -401,7 +419,39 @@ def check_precheck(pre: dict, current_group: str, route_steps: int,
     return errors, warnings, usable
 
 
-def confirm_ctx(sub: dict) -> dict:
+def resolve_sweep_lengths(allowed_lengths: list[int], configured: str = "") -> list[int]:
+    """Lengths SuperSample will sweep: instructor setting intersected with SynovAI's allowed lengths."""
+    if configured:
+        picked = []
+        for part in configured.replace(" ", ",").split(","):
+            if part.strip().isdigit():
+                n = int(part.strip())
+                if n in allowed_lengths and n not in picked:
+                    picked.append(n)
+        if picked:
+            return sorted(picked)
+    return list(allowed_lengths)
+
+
+def elapsed_text(iso_ts: Optional[str]) -> str:
+    """Human-readable time elapsed since an ISO UTC timestamp."""
+    if not iso_ts:
+        return ""
+    try:
+        dt = datetime.strptime(iso_ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return ""
+    secs = max(0, int((datetime.now(timezone.utc) - dt).total_seconds()))
+    if secs < 60:
+        return "less than a minute"
+    mins = secs // 60
+    if mins < 60:
+        return "1 minute" if mins == 1 else f"{mins} minutes"
+    hrs, rem = divmod(mins, 60)
+    return f"{hrs} hr {rem} min" if rem else f"{hrs} hr"
+
+
+def confirm_ctx(sub: dict, super_sample_lengths: str = "") -> dict:
     pre = json.loads(sub["precheck"] or "{}")
     tool = sub.get("run_tool") or "predict_route"
     allowed = pre.get("allowed_lengths") or list(range(2, 9))
@@ -410,6 +460,7 @@ def confirm_ctx(sub: dict) -> dict:
     default_steps = sub["route_steps"] if sub["route_steps"] in allowed else min(allowed, key=lambda n: abs(n - sub["route_steps"]))
     return dict(sub=sub, svg=_svg(sub), allowed_lengths=allowed, projects=projects,
                 default_steps=default_steps, run_tool=tool,
+                sweep_lengths=resolve_sweep_lengths(allowed, super_sample_lengths),
                 class_name=(pre.get("class") or {}).get("name", ""),
                 warnings=[w for w in (sub["warnings"] or "").split("\n") if w])
 
