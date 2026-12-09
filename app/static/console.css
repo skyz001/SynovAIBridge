@@ -368,6 +368,110 @@ code {
   padding: 0;
 }
 
+.panel-ok {
+  border-left: 3px solid var(--status-ok);
+}
+
+.panel-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.panel-bar h2,
+.panel-bar h3 {
+  margin: 0;
+}
+
+.panel-subbar {
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border-hairline);
+  border-top: 1px solid var(--border-hairline);
+}
+
+.panel-subbar:first-child {
+  border-top: 0;
+}
+
+.panel-subbar h3 {
+  margin: 0;
+}
+
+.panel-pad {
+  padding: var(--space-4);
+}
+
+/* Unboxed ledger column — sits directly on ground to break uniform-card symmetry */
+.ledger-col {
+  border-top: 2px solid var(--border-strong);
+  padding-top: var(--space-4);
+}
+
+.ledger-col .panel-head {
+  border-bottom-color: var(--border-hairline);
+}
+
+.eyebrow-tight {
+  margin-bottom: 2px;
+}
+
+.eyebrow a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.eyebrow a:hover {
+  color: var(--accent);
+}
+
+.topbar-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border: 1px solid var(--border-inverse);
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  letter-spacing: 0.06em;
+  color: var(--status-warn);
+}
+
+.topbar-status.live {
+  color: var(--status-ok);
+}
+
+.auth-lead {
+  color: var(--ink-inverse-muted);
+  margin-top: var(--space-3);
+}
+
+.auth-title {
+  font-size: var(--text-lg);
+  margin-bottom: var(--space-4);
+}
+
+.auth-schematic {
+  display: block;
+  width: 100%;
+  max-width: 240px;
+  height: auto;
+  margin: var(--space-4) 0;
+  color: var(--ink-inverse-muted);
+}
+
+.mt-1 { margin-top: var(--space-1); }
+.mt-2 { margin-top: var(--space-2); }
+.mt-3 { margin-top: var(--space-3); }
+.mt-4 { margin-top: var(--space-4); }
+.mt-5 { margin-top: var(--space-5); }
+.mb-4 { margin-bottom: var(--space-4); }
+.gap-5 { gap: var(--space-5); }
+
 .panel-head {
   display: flex;
   align-items: baseline;
@@ -1031,10 +1135,10 @@ table.list tbody tr:hover {
   align-items: center;
   margin-top: var(--space-3);
   padding-top: var(--space-2);
-  border-top: 1px solid #D5DBD3;
+  border-top: 1px solid var(--plate-border);
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  color: #4D544F;
+  color: var(--plate-ink);
 }
 
 .smiles-tools {

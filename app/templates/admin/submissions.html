@@ -34,11 +34,11 @@
     <button>Filter</button>
     <a class="btn secondary" href="/admin/submissions">Clear</a>
   </form>
-  {% if f.student %}<p class="small" style="margin-top:var(--space-3)">Filtered to <strong class="mono">{{ f.student }}</strong> · <a href="/admin/submissions">show everyone</a></p>{% endif %}
+  {% if f.student %}<p class="small mt-3">Filtered to <strong class="mono">{{ f.student }}</strong> · <a href="/admin/submissions">show everyone</a></p>{% endif %}
 </section>
 
 <section class="panel panel-flush">
-  <div style="padding:var(--space-3) var(--space-5);border-bottom:1px solid var(--border-hairline)" class="inline space-between">
+  <div class="panel-bar">
     <span class="mono small"><strong>{{ subs|length }}</strong> SUBMISSION{{ '' if subs|length == 1 else 'S' }}</span>
     {% if f.hide_test == '1' %}<span class="pill">LIVE ONLY</span>{% endif %}
   </div>

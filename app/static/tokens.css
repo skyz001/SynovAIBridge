@@ -51,6 +51,8 @@
   --surface-panel: #F7F8F6;
   --surface-recessed: #E1E5DF;
   --surface-plate: #FDFDFB;
+  --plate-border: #D5DBD3;
+  --plate-ink: #4D544F;
   --surface-inverse: #141715;
   --surface-hover: #E8ECE7;
 
@@ -101,6 +103,8 @@
     --surface-panel: #141816;
     --surface-recessed: #0A0C0B;
     --surface-plate: #ECEEE9;
+    --plate-border: #CBD2C9;
+    --plate-ink: #444B46;
     --surface-inverse: #080A09;
     --surface-hover: #1C221F;
 

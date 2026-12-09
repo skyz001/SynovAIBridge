@@ -25,7 +25,7 @@
         <span>{{ sub.formula }}</span>
       </div>
     </div>
-    <table style="margin-top:var(--space-4)">
+    <table class="mt-4">
       <tr><th>Molecule</th><td><strong>{{ sub.molecule_name }}</strong></td></tr>
       <tr><th>SMILES</th><td><span class="mono">{{ sub.canonical_smiles }}</span><br><span class="smiles-tools"><button type="button" class="smbtn" data-copy="{{ sub.canonical_smiles }}" onclick="copySmiles(this)">Copy SMILES</button><a class="smbtn" href="{{ sub.canonical_smiles | molview_url }}" target="_blank" rel="noopener">Open in MolView</a></span></td></tr>
       <tr><th>Name check</th><td>{% if sub.name_check == 'match' %}<span class="pill done">Matches name</span>{% elif sub.name_check == 'skipped' %}<span class="pill">Not checked</span>{% else %}<span class="pill queued">Check drawing</span>{% endif %}</td></tr>
@@ -65,7 +65,7 @@
       <div class="field">
         <label class="field-label" for="steps-select">Target route length (steps)</label>
         <select id="steps-select" class="input-sm" name="route_steps">{% for n in allowed_lengths %}<option value="{{ n }}" {% if n == default_steps %}selected{% endif %}>{{ n }} steps{% if n == sub.route_steps %} (from the bot){% endif %}</option>{% endfor %}</select>
-        <p class="muted small" style="margin-top:6px">A target, not a hard limit; returned routes can be longer.</p>
+        <p class="muted small mt-2">A target, not a hard limit; returned routes can be longer.</p>
       </div>
       {% endif %}
 
@@ -75,7 +75,7 @@
       </div>
     </form>
 
-    <div class="inline" style="margin-top:var(--space-5)">
+    <div class="inline mt-5">
       <button type="submit" form="confirm-form">Submit to SynovAI</button>
       <form method="post" action="/cancel/{{ sub.id }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">

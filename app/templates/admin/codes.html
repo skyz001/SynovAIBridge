@@ -18,7 +18,7 @@
 {% endif %}
 
 {% if generated %}
-<section class="panel" id="new-codes" style="border-left:3px solid var(--status-ok)">
+<section class="panel panel-ok" id="new-codes">
   <div class="panel-head">
     <h2>New access codes — shown once</h2>
     <div class="inline">
@@ -70,8 +70,8 @@ function copyCodesTable(btn){
   </section>
 
   <section class="panel panel-flush">
-    <div style="padding:var(--space-4) var(--space-5);border-bottom:1px solid var(--border-hairline)" class="inline space-between">
-      <h2 style="margin:0">Active roster ({{ codes|length }})</h2>
+    <div class="panel-bar">
+      <h2>Active roster ({{ codes|length }})</h2>
       <span class="mono small muted">SALTED PBKDF2</span>
     </div>
     <div class="scroll">

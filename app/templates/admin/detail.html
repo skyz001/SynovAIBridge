@@ -5,7 +5,7 @@
 {% block admin_body %}
 <div class="page-head">
   <div>
-    <p class="eyebrow"><span class="eyebrow-num">#{{ sub.id }}</span> <a href="/admin/submissions" style="color:inherit;text-decoration:none">SUBMISSIONS</a> / INSPECTION</p>
+    <p class="eyebrow"><span class="eyebrow-num">#{{ sub.id }}</span> <a href="/admin/submissions">SUBMISSIONS</a> / INSPECTION</p>
     <h1>{{ sub.molecule_name }}</h1>
   </div>
   <div class="inline">
@@ -32,7 +32,7 @@
         </div>
       </div>
       {% set smi = sub.canonical_smiles or sub.smiles %}
-      <table style="margin-top:var(--space-4)">
+      <table class="mt-4">
         <tr><th>Student</th><td><a href="/admin/submissions?student={{ sub.sso_email | urlencode }}">{{ sub.sso_email }}</a></td></tr>
         <tr><th>Group</th><td>{{ group_of(sub) }}
           {% if sub.bridge_group and sub.synovai_group and sub.bridge_group != sub.synovai_group %}<br><span class="muted small">Panel: {{ sub.bridge_group }}; SynovAI: {{ sub.synovai_group }}</span>{% endif %}
@@ -67,13 +67,13 @@
         <tr><th>Approved</th><td class="mono small">{{ (sub.approved_at or '—') | replace('T',' ') | replace('Z',' UTC') }}</td></tr>
       </table>
       {% if sub.job_id %}
-      <form method="post" action="/admin/submissions/{{ sub.id }}/refresh" style="margin-top:var(--space-3)">
+      <form method="post" action="/admin/submissions/{{ sub.id }}/refresh" class="mt-3">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <button class="secondary">Check SynovAI now</button>
       </form>
       {% endif %}
-      {% if result.pretty %}<details style="margin-top:var(--space-3)"><summary>Raw result from SynovAI</summary><pre class="transcript">{{ result.pretty }}</pre></details>{% endif %}
-      <p class="muted small" style="margin-top:var(--space-3)">Approve or reject routes in SynovAI; approvals sync within ~5 minutes.</p>
+      {% if result.pretty %}<details class="mt-3"><summary>Raw result from SynovAI</summary><pre class="transcript">{{ result.pretty }}</pre></details>{% endif %}
+      <p class="muted small mt-3">Approve or reject routes in SynovAI; approvals sync within ~5 minutes.</p>
     </section>
 
     <section class="panel">
@@ -128,7 +128,7 @@
       <div class="transcript-ledger">
         {% for t in turns %}<div class="turn {{ t.who }}"><span class="who">{{ t.who or 'NOTE' }}</span><div>{{ t.text }}</div></div>{% endfor %}
       </div>
-      <div class="inline" style="margin-top:var(--space-4);gap:var(--space-5)">
+      <div class="inline mt-4 gap-5">
         <details><summary>Exact pasted block</summary><pre class="transcript">{{ sub.raw_block }}</pre></details>
         <details><summary>SynovAI pre-check JSON</summary><pre class="transcript">{{ precheck }}</pre></details>
       </div>
@@ -136,7 +136,7 @@
 
     <div class="split-2">
       <section class="panel panel-flush">
-        <div style="padding:var(--space-3) var(--space-4);border-bottom:1px solid var(--border-hairline)"><h3 style="margin:0">Student's submissions</h3></div>
+        <div class="panel-subbar"><h3>Student's submissions</h3></div>
         <table class="list">
           <tbody>
           {% for o in others %}
@@ -152,7 +152,7 @@
       </section>
 
       <section class="panel panel-flush">
-        <div style="padding:var(--space-3) var(--space-4);border-bottom:1px solid var(--border-hairline)"><h3 style="margin:0">Same molecule elsewhere</h3></div>
+        <div class="panel-subbar"><h3>Same molecule elsewhere</h3></div>
         {% if same %}
         <table class="list">
           <tbody>
@@ -167,10 +167,10 @@
           </tbody>
         </table>
         {% else %}
-        <p class="muted small" style="padding:var(--space-4)">No other submission shares this InChIKey.</p>
+        <p class="muted small panel-pad">No other submission shares this InChIKey.</p>
         {% endif %}
         {% if audit %}
-        <div style="padding:var(--space-3) var(--space-4);border-top:1px solid var(--border-hairline);border-bottom:1px solid var(--border-hairline)"><h3 style="margin:0">Change history</h3></div>
+        <div class="panel-subbar"><h3>Change history</h3></div>
         <table class="list">
           <tbody>
           {% for e in audit %}

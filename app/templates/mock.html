@@ -17,7 +17,7 @@
     </div>
     <p class="small">Jobs finish after <strong class="num">{{ mock.job_seconds }}s</strong>. Allowed lengths: <code class="num">{{ mock.allowed_lengths }}</code>. Runs per student: <strong class="num">{{ mock.runs_per_student }}</strong> route, <strong class="num">{{ mock.super_sample_per_student }}</strong> SuperSample.</p>
     <p class="muted small">Triggers: email containing <code>notenrolled</code> or <code>twoprojects</code>; molecule name containing <code>blocked</code>, <code>dangerous</code>, <code>failrun</code> or <code>busy</code>.</p>
-    <form method="post" action="/dev/mock/poll" style="margin-top:var(--space-4)">
+    <form method="post" action="/dev/mock/poll" class="mt-4">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="secondary">Poll SynovAI now</button>
     </form>
@@ -36,13 +36,13 @@
       </div>
       <button>Approve this student's group</button>
     </form>
-    <p class="muted small" style="margin-top:var(--space-3)">Locked groups: <span class="mono">{{ mock.locked_groups | sort | join(', ') or 'none' }}</span></p>
+    <p class="muted small mt-3">Locked groups: <span class="mono">{{ mock.locked_groups | sort | join(', ') or 'none' }}</span></p>
   </section>
 </div>
 
 <section class="panel panel-flush">
-  <div style="padding:var(--space-4) var(--space-5);border-bottom:1px solid var(--border-hairline)" class="inline space-between">
-    <h2 style="margin:0">Simulated jobs ({{ mock.jobs|length }})</h2>
+  <div class="panel-bar">
+    <h2>Simulated jobs ({{ mock.jobs|length }})</h2>
     <span class="mono small muted">IN MEMORY</span>
   </div>
   <div class="scroll">

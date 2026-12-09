@@ -33,7 +33,7 @@
 <div class="split-7-5">
   <section class="panel" id="mode">
     <div class="section-block">
-      <p class="eyebrow"><span class="eyebrow-num">01</span> EXECUTION ENVIRONMENT</p>
+      <p class="eyebrow">EXECUTION ENVIRONMENT</p>
       <h2>Mode: {{ mode_label }}</h2>
       <form method="post" action="/admin/mode">
         <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -51,12 +51,12 @@
           {% if mode_changed_at %}<span class="mono small muted">Changed {{ mode_changed_at[:16] | replace('T',' ') }} UTC</span>{% endif %}
         </div>
       </form>
-      <p class="muted small" style="margin-top:var(--space-3)">Sign-in: {% if settings.sso_mode == 'oidc' %}Huntington SSO.{% elif settings.sso_mode == 'codes' %}<strong>student access codes</strong> ({{ access_code_count }} on roster · <a href="/admin/codes">manage codes</a>).{% else %}<strong>test sign-in</strong>. Switch to <code>SSO_MODE=codes</code> or Huntington SSO before full class rollout; until then, publish mode restricts sign-in to admins and invited emails.{% endif %}</p>
+      <p class="muted small mt-3">Sign-in: {% if settings.sso_mode == 'oidc' %}Huntington SSO.{% elif settings.sso_mode == 'codes' %}<strong>student access codes</strong> ({{ access_code_count }} on roster · <a href="/admin/codes">manage codes</a>).{% else %}<strong>test sign-in</strong>. Switch to <code>SSO_MODE=codes</code> or Huntington SSO before full class rollout; until then, publish mode restricts sign-in to admins and invited emails.{% endif %}</p>
       {% if other_active %}<p class="muted small">{{ other_active }} {{ 'simulated' if mode == 'live' else 'real' }} run(s) from before the last switch are still in progress and remain tracked{% if mode == 'mock' and not key.source %} once a key is saved{% endif %}.</p>{% endif %}
     </div>
 
     <div class="section-block" id="run-tool">
-      <p class="eyebrow"><span class="eyebrow-num">02</span> SYNOVAI TOOL</p>
+      <p class="eyebrow">SYNOVAI TOOL</p>
       <h2>Run method: {{ tool_labels.get(panel.run_tool, panel.run_tool) }}</h2>
       <form method="post" action="/admin/run-tool">
         <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -69,7 +69,7 @@
         <div class="field">
           <label class="field-label" for="ss-lengths">SuperSample route lengths (optional)</label>
           <input id="ss-lengths" class="input-sm mono" type="text" name="super_sample_lengths" value="{{ panel.super_sample_lengths }}" placeholder="e.g. 2, 4 (blank = all allowed)">
-          <p class="muted small" style="margin-top:4px">Locked on the student confirm screen so students can't accidentally restrict their sweep.</p>
+          <p class="muted small mt-1">Locked on the student confirm screen so students can't accidentally restrict their sweep.</p>
         </div>
         <button>Save run method</button>
       </form>
@@ -78,7 +78,7 @@
 
   <div>
     <section class="panel" id="key">
-      <p class="eyebrow"><span class="eyebrow-num">03</span> CREDENTIALS</p>
+      <p class="eyebrow">CREDENTIALS</p>
       <h2>SynovAI class key</h2>
       {% if key.source == 'env' %}
         <p class="small">Set in the server's environment (<code>SYNOVAI_CLASS_KEY</code>), ending in <code>••••{{ key.last4 }}</code>. Environment values override the panel.</p>
@@ -99,15 +99,15 @@
         <button>{{ 'Replace key' if key.panel_saved else 'Save key' }}</button>
       </form>
       {% endif %}
-      <div class="inline" style="margin-top:var(--space-3)">
+      <div class="inline mt-3">
         {% if key.source %}<form method="post" action="/admin/synovai-key/check"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Check key with SynovAI</button></form>{% endif %}
         {% if key.panel_saved %}<form method="post" action="/admin/synovai-key/clear"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger">Remove saved key</button></form>{% endif %}
       </div>
-      <p class="muted small" style="margin-top:var(--space-3)">Encrypted on disk with {{ key.kek_source or 'a server secret' }}; never displayed again or logged.</p>
+      <p class="muted small mt-3">Encrypted on disk with {{ key.kek_source or 'a server secret' }}; never displayed again or logged.</p>
     </section>
 
     <section class="panel" id="pilot">
-      <p class="eyebrow"><span class="eyebrow-num">04</span> ACCESS CONTROL</p>
+      <p class="eyebrow">ACCESS CONTROL</p>
       <h2>Invited for publish mode</h2>
       {% if settings.sso_mode == 'oidc' %}
         <p class="muted small">Huntington SSO is active, so every {{ settings.student_email_domain }} student can sign in. This list isn't used.</p>
@@ -134,7 +134,7 @@
 <div class="split-5-7">
   <section class="panel">
     <div class="section-block">
-      <p class="eyebrow"><span class="eyebrow-num">05</span> INTAKE RULES</p>
+      <p class="eyebrow">INTAKE RULES</p>
       <h2>Submissions</h2>
       <p class="small">Status: {% if panel.submissions_open == '1' %}<span class="status-open">OPEN</span>{% else %}<span class="status-closed">PAUSED</span>{% endif %} for <strong>{{ panel.current_group }}</strong></p>
       <form method="post" action="/admin/settings">
@@ -167,7 +167,7 @@
     </div>
 
     <div class="section-block">
-      <p class="eyebrow"><span class="eyebrow-num">06</span> SYNOVAI TELEMETRY</p>
+      <p class="eyebrow">SYNOVAI TELEMETRY</p>
       <h2>Engine &amp; poller</h2>
       {% set pct = ((calls_available / calls_per_min) * 100) | int if calls_per_min else 0 %}
       <table>
@@ -178,7 +178,7 @@
         <tr><th>Background poller</th><td>{% if poller_info.last_check_ago %}<span class="status-open">{{ 'Running' if poller_info.running else 'Last checked' }}</span> · <span class="mono small">{{ poller_info.last_check_ago }}</span>{% if poller_info.last_calls %} ({{ poller_info.last_calls }} call{{ '' if poller_info.last_calls == 1 else 's' }}){% endif %}{% elif poller_info.running %}<span class="status-open">Running</span> · awaiting first tick{% else %}<span class="muted">Not started</span>{% endif %}{% if poller_info.last_error %}<br><span class="status-closed small">Last error ({{ poller_info.last_error_ago }}): {{ poller_info.last_error }}</span>{% endif %}</td></tr>
         <tr><th>Database</th><td>{% if settings.db_persistent %}Kept across deploys{% else %}<span class="status-closed">Erased on each deploy</span>{% endif %}</td></tr>
       </table>
-      <form method="post" action="/admin/poll-now" style="margin-top:var(--space-4)">
+      <form method="post" action="/admin/poll-now" class="mt-4">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <button class="secondary">Check run status and approvals now</button>
       </form>
@@ -187,10 +187,10 @@
 
   <div>
     <section class="panel panel-flush">
-      <div style="padding:var(--space-4) var(--space-5);border-bottom:1px solid var(--border-hairline)" class="inline space-between">
+      <div class="panel-bar">
         <div>
-          <p class="eyebrow" style="margin-bottom:2px"><span class="eyebrow-num">07</span> LIVE QUEUE</p>
-          <h2 style="margin:0">In progress ({{ active|length }})</h2>
+          <p class="eyebrow eyebrow-tight">LIVE QUEUE</p>
+          <h2>In progress ({{ active|length }})</h2>
         </div>
         <a class="btn-sm" href="/admin/submissions?status=active">View all</a>
       </div>
@@ -198,10 +198,10 @@
     </section>
 
     <section class="panel panel-flush" id="attention">
-      <div style="padding:var(--space-4) var(--space-5);border-bottom:1px solid var(--border-hairline)" class="inline space-between">
+      <div class="panel-bar">
         <div>
-          <p class="eyebrow" style="margin-bottom:2px"><span class="eyebrow-num">08</span> TRIAGE</p>
-          <h2 style="margin:0">Needs attention ({{ attention|length }})</h2>
+          <p class="eyebrow eyebrow-tight">TRIAGE</p>
+          <h2>Needs attention ({{ attention|length }})</h2>
         </div>
         <span class="mono small muted">FAILED · UNCLEAR · FLAGGED</span>
       </div>
@@ -212,7 +212,7 @@
 
 <div class="split-5-7">
   <section class="panel">
-    <p class="eyebrow"><span class="eyebrow-num">09</span> ADMINISTRATORS</p>
+    <p class="eyebrow">ADMINISTRATORS</p>
     <h2>Who can open this panel</h2>
     <ul class="list-plain">
       {% for a in fixed_admins %}<li><span class="mono">{{ a }}</span> <span class="muted small">set on the server</span></li>{% endfor %}
@@ -227,10 +227,10 @@
   </section>
 
   <section class="panel panel-flush">
-    <div style="padding:var(--space-4) var(--space-5);border-bottom:1px solid var(--border-hairline)" class="inline space-between">
+    <div class="panel-bar">
       <div>
-        <p class="eyebrow" style="margin-bottom:2px"><span class="eyebrow-num">10</span> AUDIT TRAIL</p>
-        <h2 style="margin:0">Recent activity</h2>
+        <p class="eyebrow eyebrow-tight">AUDIT TRAIL</p>
+        <h2>Recent activity</h2>
       </div>
       <a class="btn-sm" href="/admin/audit">Full log</a>
     </div>
@@ -251,10 +251,10 @@
 </div>
 
 <section class="danger-zone" id="data">
-  <div class="inline space-between" style="margin-bottom:var(--space-4)">
+  <div class="inline space-between mb-4">
     <div>
-      <p class="eyebrow" style="margin-bottom:2px"><span class="eyebrow-num">11</span> DATA RETENTION &amp; BACKUPS</p>
-      <h2 style="margin:0">Snapshots &amp; purge</h2>
+      <p class="eyebrow eyebrow-tight">DATA RETENTION &amp; BACKUPS</p>
+      <h2>Snapshots &amp; purge</h2>
     </div>
     <div class="inline">
       <a class="btn" href="/admin/backup.db">Download SQLite backup (.db)</a>

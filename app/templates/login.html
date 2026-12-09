@@ -4,9 +4,21 @@
 <div class="auth-split">
   <aside class="auth-aside">
     <div>
-      <p class="eyebrow"><span class="eyebrow-num">00</span> ORGANIC II SYNTHESIS BRIDGE</p>
+      <p class="eyebrow">ORGANIC II SYNTHESIS BRIDGE</p>
       <h1>BoodleBox to SynovAI</h1>
-      <p class="small" style="color:var(--ink-inverse-muted);margin-top:var(--space-3)">Validate molecular structures with RDKit and PubChem, dispatch retrosynthesis runs under your class allocation, and inspect flagged steps before lab review.</p>
+      <p class="small auth-lead">Validate molecular structures with RDKit and PubChem, dispatch retrosynthesis runs under your class allocation, and inspect flagged steps before lab review.</p>
+      <svg class="auth-schematic" viewBox="0 0 240 84" fill="none" aria-hidden="true">
+        <line x1="12" y1="42" x2="62" y2="42" stroke="currentColor" stroke-width="1" stroke-dasharray="3 3"/>
+        <polygon points="84,18 105,30 105,54 84,66 63,54 63,30" stroke="currentColor" stroke-width="1.25"/>
+        <line x1="84" y1="24" x2="99" y2="33" stroke="currentColor" stroke-width="1"/>
+        <line x1="99" y1="51" x2="84" y2="60" stroke="currentColor" stroke-width="1"/>
+        <line x1="69" y1="33" x2="69" y2="51" stroke="currentColor" stroke-width="1"/>
+        <line x1="105" y1="42" x2="148" y2="42" stroke="var(--accent)" stroke-width="1.5"/>
+        <polyline points="142,37 148,42 142,47" stroke="var(--accent)" stroke-width="1.5"/>
+        <rect x="158" y="24" width="68" height="36" rx="2" stroke="currentColor" stroke-width="1.25"/>
+        <line x1="168" y1="36" x2="216" y2="36" stroke="currentColor" stroke-width="1"/>
+        <line x1="168" y1="46" x2="202" y2="46" stroke="var(--accent)" stroke-width="1.5"/>
+      </svg>
     </div>
     <div class="auth-specs">
       <div><span>ENVIRONMENT</span><strong>{{ 'SIMULATED' if mode == 'mock' else 'LIVE SYNOVAI' }}</strong></div>
@@ -16,8 +28,8 @@
     </div>
   </aside>
   <section class="auth-main">
-    <p class="eyebrow"><span class="eyebrow-num">01</span> AUTHENTICATION</p>
-    <h2 style="font-size:var(--text-lg);margin-bottom:var(--space-4)">Sign in</h2>
+    <p class="eyebrow">AUTHENTICATION</p>
+    <h2 class="auth-title">Sign in</h2>
     {% if error %}<div class="msg bad">{{ error }}</div>{% endif %}
     {% if settings.sso_mode == 'dev' %}
       <p class="muted small">Test sign-in is active. Production runs use personal access codes or Huntington SSO.</p>
@@ -47,7 +59,7 @@
         </div>
         <button>Sign in</button>
       </form>
-      <p class="muted small" style="margin-top:var(--space-4)">Lost your code? Ask your instructor to reset it in the control panel.</p>
+      <p class="muted small mt-4">Lost your code? Ask your instructor to reset it in the control panel.</p>
     {% else %}
       <p class="muted small">Authenticate with your Huntington Microsoft account to link submissions to your class record.</p>
       <p><a class="btn" href="/sso/start">Sign in with Huntington SSO</a></p>

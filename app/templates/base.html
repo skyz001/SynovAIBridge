@@ -28,13 +28,14 @@
     <span>SynBBAIbridge</span>
     <span class="brand-sub">SYNTHESIS CONSOLE</span>
   </a>
-  {% if email %}
   <div class="topbar-right">
+    <span class="topbar-status{% if mode == 'live' %} live{% endif %}"><span class="led" aria-hidden="true"></span>{{ 'LIVE' if mode == 'live' else 'MOCK' }}</span>
+    {% if email %}
     <span class="topbar-email">{{ email }}</span>
     {% if is_instructor %}<a href="/admin" class="topbar-link">Control panel</a>{% endif %}
     <form method="post" action="/logout"><button class="topbar-signout">Sign out</button></form>
+    {% endif %}
   </div>
-  {% endif %}
 </header>
 <main class="shell {% block main_class %}{% endblock %}">{% block body %}{% endblock %}</main>
 <script>

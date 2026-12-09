@@ -50,7 +50,7 @@
       <tr><th>Submitted</th><td class="mono small">{{ (sub.submitted_at or '—') | replace('T',' ') | replace('Z',' UTC') }}</td></tr>
       {% if sub.view_url %}<tr><th>SynovAI</th><td><a href="{{ sub.view_url }}" target="_blank" rel="noopener">Open in SynovAI</a></td></tr>{% endif %}
     </table>
-    <p class="small muted" style="margin-top:var(--space-4)">
+    <p class="small muted mt-4">
       {% if sub.status == 'done' and routes and routes.routes %}Reload later to check approval status. {% endif %}
       {% if sub.status in ('queued','running') %}Auto-refreshing every 30s. {% endif %}
       <a href="/submit">Back to submissions</a>
