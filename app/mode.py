@@ -1,0 +1,143 @@
+"""Test mode vs publish mode, and where the SynovAI class key comes from.
+
+Test mode ("mock"): runs are simulated by MockBackend; nothing reaches SynovAI.
+Publish mode ("live"): runs go to the real SynovAI with the class key.
+
+The mode is switched in the control panel and kept in the database. Until someone switches it,
+SYNOVAI_MODE from the environment is the starting mode.
+
+The class key comes from, in order:
+  1. SYNOVAI_CLASS_KEY in the server's environment (Railway Variables, or a root-only env file on
+     the campus server). When set it always wins and the panel can't change it.
+  2. The key pasted in the control panel, stored encrypted (see secretbox.py).
+Publish mode can't be switched on without a key, and falls back to test mode if the key goes away.
+
+Every submission records the mode it was made in. Test runs keep being checked against the simulator
+and real runs against SynovAI, whatever the current mode, so switching never mixes them up.
+"""
+from __future__ import annotations
+
+import logging
+from typing import Optional
+
+from .config import Settings
+from .secretbox import SecretBox
+from .store import Store, now_iso
+from .synovai import LiveBackend, MockBackend, RateLimiter, SynovAIClient
+
+log = logging.getLogger(__name__)
+
+MODES = ("mock", "live")
+MODE_LABELS = {"mock": "Test mode", "live": "Publish mode"}
+KEY_SECRET = "synovai_class_key"
+
+
+class Bridge:
+    def __init__(self, settings: Settings, store: Store, mock_backend: MockBackend, live_backend_factory=None):
+        self.settings = settings
+        # Tests pass a factory(key) -> backend; normally the real HTTPS client is built.
+        self._make_live = live_backend_factory or (lambda key: LiveBackend(settings.synovai_base_url, key))
+        self.store = store
+        self.mock_backend = mock_backend
+        self._clients: dict[str, SynovAIClient] = {
+            "mock": SynovAIClient(mock_backend, RateLimiter(settings.synovai_calls_per_min))}
+        self._live_key: Optional[str] = None  # the key the live client was built with
+        # One limiter for SynovAI across key changes: the 60/min limit belongs to the class.
+        self._live_limiter = RateLimiter(settings.synovai_calls_per_min)
+        self._retired: list[SynovAIClient] = []
+        secret = settings.key_encryption_key or (
+            settings.session_secret if settings.session_secret not in ("", "change-me") else "")
+        self.box = SecretBox(secret) if secret else None
+        self.kek_source = ("KEY_ENCRYPTION_KEY" if settings.key_encryption_key
+                           else "SESSION_SECRET" if secret else "")
+
+    # ------------------------------------------------------------ key
+    def key_info(self) -> dict:
+        """What the panel may show about the key. Never the key itself."""
+        env_key = self.settings.synovai_class_key
+        stored = self.store.get_secret(KEY_SECRET)
+        info = {"source": "", "last4": "", "set_at": "", "set_by": "", "unreadable": False,
+                "panel_saved": bool(stored), "can_store": self.box is not None, "kek_source": self.kek_source}
+        if stored:
+            info.update(set_at=stored["set_at"], set_by=stored["set_by"])
+        if env_key:
+            info.update(source="env", last4=env_key[-4:])
+        elif stored:
+            plain = self.box.decrypt(stored["value"]) if self.box else None
+            if plain is None:
+                info["unreadable"] = True
+            else:
+                info.update(source="panel", last4=plain[-4:])
+        return info
+
+    def class_key(self) -> str:
+        if self.settings.synovai_class_key:
+            return self.settings.synovai_class_key
+        stored = self.store.get_secret(KEY_SECRET)
+        if stored and self.box:
+            return self.box.decrypt(stored["value"]) or ""
+        return ""
+
+    def save_key(self, key: str, actor: str) -> None:
+        if not self.box:
+            raise RuntimeError("Set SESSION_SECRET (or KEY_ENCRYPTION_KEY) on the server before saving a key.")
+        self.store.set_secret(KEY_SECRET, self.box.encrypt(key), actor)
+
+    def clear_key(self) -> None:
+        self.store.delete_secret(KEY_SECRET)
+
+    # ------------------------------------------------------------ mode
+    @property
+    def chosen_mode(self) -> str:
+        """The mode set in the panel (or SYNOVAI_MODE until the panel is used)."""
+        m = self.store.setting("synovai_mode")
+        return m if m in MODES else self.settings.synovai_mode
+
+    @property
+    def mode(self) -> str:
+        """The mode actually in effect: publish mode needs a key."""
+        m = self.chosen_mode
+        return "live" if m == "live" and self.class_key() else "mock"
+
+    @property
+    def live_blocked(self) -> bool:
+        """Publish mode was chosen but there's no usable key, so the bridge is running in test mode."""
+        return self.chosen_mode == "live" and self.mode == "mock"
+
+    @property
+    def mock(self) -> bool:
+        return self.mode == "mock"
+
+    def set_mode(self, mode: str) -> None:
+        if mode not in MODES:
+            raise ValueError(mode)
+        self.store.set_setting("synovai_mode", mode)
+        self.store.set_setting("mode_changed_at", now_iso())
+
+    # ------------------------------------------------------------ clients
+    def client_for(self, mode: Optional[str]) -> Optional[SynovAIClient]:
+        """Client for runs made in `mode` (None/'' = rows from before modes were recorded = test)."""
+        if (mode or "mock") == "mock":
+            return self._clients["mock"]
+        key = self.class_key()
+        if not key:
+            return None
+        if key != self._live_key or "live" not in self._clients:
+            old = self._clients.pop("live", None)
+            if old:
+                self._retired.append(old)  # closed on shutdown; a request may still be using it
+            self._clients["live"] = SynovAIClient(self._make_live(key), self._live_limiter)
+            self._live_key = key
+        return self._clients["live"]
+
+    @property
+    def client(self) -> SynovAIClient:
+        return self.client_for(self.mode)
+
+    @property
+    def live_limiter(self) -> RateLimiter:
+        return self._live_limiter
+
+    async def aclose(self) -> None:
+        for c in [*self._clients.values(), *self._retired]:
+            await c.aclose()

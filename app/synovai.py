@@ -1,0 +1,335 @@
+"""SynovAI class-key client (live or mock).
+
+Only three calls exist for a class key:
+  GET  /class/projects?on_behalf_of=<email>
+  POST /execute            (tool=predict_route)
+  GET  /jobs/{id}
+
+The key is sent only in the Authorization header and never logged.
+All calls go through one rate limiter so the whole class stays under 60 calls/min.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import itertools
+import logging
+import time
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Any, Optional
+
+import httpx
+
+log = logging.getLogger(__name__)
+
+RETRYABLE_429 = {"class_busy", "engine_busy", "rate_limit_exceeded"}
+
+
+class SynovAIError(Exception):
+    def __init__(self, code: str, message: str, http_status: int = 0,
+                 retry_after: Optional[float] = None, body: Optional[dict] = None):
+        super().__init__(f"{code}: {message}")
+        self.code = code
+        self.message = message
+        self.http_status = http_status
+        self.retry_after = retry_after
+        self.body = body or {}
+
+
+# ---------------------------------------------------------------- rate limit
+class RateLimiter:
+    """Sliding 60 s window shared by every call this server makes."""
+
+    def __init__(self, per_minute: int):
+        self.per_minute = per_minute
+        self.calls: deque[float] = deque()
+        self.blocked_until = 0.0
+        self._lock = asyncio.Lock()
+
+    def _trim(self, now: float) -> None:
+        while self.calls and now - self.calls[0] >= 60:
+            self.calls.popleft()
+
+    def available(self) -> int:
+        now = time.monotonic()
+        self._trim(now)
+        if now < self.blocked_until:
+            return 0
+        return self.per_minute - len(self.calls)
+
+    def block_for(self, seconds: float) -> None:
+        self.blocked_until = max(self.blocked_until, time.monotonic() + seconds)
+
+    async def acquire(self, max_wait: float) -> None:
+        deadline = time.monotonic() + max_wait
+        async with self._lock:
+            while True:
+                now = time.monotonic()
+                self._trim(now)
+                if now >= self.blocked_until and len(self.calls) < self.per_minute:
+                    self.calls.append(now)
+                    return
+                wait = max(self.blocked_until - now, 60 - (now - self.calls[0]) if self.calls else 0, 0.05)
+                if now + wait > deadline:
+                    raise SynovAIError("bridge_busy", "SynovAI is busy right now. Please try again in a minute.",
+                                       retry_after=wait)
+                await asyncio.sleep(wait)
+
+
+# ---------------------------------------------------------------- backends
+@dataclass
+class RawResponse:
+    status: int
+    headers: dict[str, str]
+    body: dict[str, Any]
+
+
+class LiveBackend:
+    def __init__(self, base_url: str, key: str, timeout: float = 20.0):
+        self._client = httpx.AsyncClient(
+            base_url=base_url,
+            headers={"Authorization": f"Bearer {key}", "Accept": "application/json"},
+            timeout=timeout,
+        )
+
+    async def request(self, method: str, path: str, params=None, json=None) -> RawResponse:
+        r = await self._client.request(method, path, params=params, json=json)
+        try:
+            body = r.json()
+        except ValueError:
+            body = {"code": "bad_response", "error": f"SynovAI returned a non-JSON response (HTTP {r.status_code})."}
+        return RawResponse(r.status_code, {k.lower(): v for k, v in r.headers.items()}, body)
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+
+# ---------------------------------------------------------------- client
+class SynovAIClient:
+    def __init__(self, backend, limiter: RateLimiter):
+        self.backend = backend
+        self.limiter = limiter
+
+    async def _call(self, method: str, path: str, *, params=None, json=None,
+                    max_wait: float = 15.0, retries: int = 2) -> dict:
+        for attempt in itertools.count():
+            await self.limiter.acquire(max_wait)
+            try:
+                resp = await self.backend.request(method, path, params=params, json=json)
+            except httpx.HTTPError as exc:
+                # For POST /execute we can't know whether it ran, so never retry automatically.
+                raise SynovAIError("network_error", f"Couldn't reach SynovAI ({type(exc).__name__}).") from exc
+
+            body = resp.body if isinstance(resp.body, dict) else {}
+            code = body.get("code")
+            if resp.status == 429 or code in RETRYABLE_429:
+                ra = _retry_after(resp.headers)
+                self.limiter.block_for(ra)
+                if attempt < retries and ra <= max_wait:
+                    log.info("SynovAI %s; retrying %s %s in %.0fs", code, method, path.split("?")[0], ra)
+                    await asyncio.sleep(ra)
+                    continue
+                raise SynovAIError(code or "rate_limit_exceeded",
+                                   body.get("error") or "SynovAI is busy. Please try again shortly.",
+                                   resp.status, retry_after=ra, body=body)
+            if resp.status >= 400 or (code and body.get("status") != "success" and body.get("status") != "accepted"):
+                raise SynovAIError(code or f"http_{resp.status}",
+                                   body.get("error") or f"SynovAI returned HTTP {resp.status}.",
+                                   resp.status, body=body)
+            return body
+        raise AssertionError("unreachable")
+
+    async def get_projects(self, email: str, max_wait: float = 15.0) -> dict:
+        return await self._call("GET", "/class/projects", params={"on_behalf_of": email}, max_wait=max_wait)
+
+    async def execute(self, *, email: str, class_project: Optional[str], name: str,
+                      smiles: str, num_steps: int) -> dict:
+        payload: dict[str, Any] = {
+            "tool": "predict_route",
+            "on_behalf_of": email,
+            "name": name[:120],
+            "params": {"smiles": smiles, "num_steps": int(num_steps)},
+        }
+        if class_project:
+            payload["class_project"] = class_project
+        return await self._call("POST", "/execute", json=payload, max_wait=20.0)
+
+    async def get_job(self, job_id: str, max_wait: float = 15.0) -> dict:
+        return await self._call("GET", f"/jobs/{job_id}", max_wait=max_wait, retries=0)
+
+    async def aclose(self) -> None:
+        if hasattr(self.backend, "aclose"):
+            await self.backend.aclose()
+
+
+def _retry_after(headers: dict[str, str]) -> float:
+    for h in ("retry-after",):
+        if h in headers:
+            try:
+                return max(1.0, float(headers[h]))
+            except ValueError:
+                pass
+    if "x-ratelimit-reset" in headers:
+        try:
+            v = float(headers["x-ratelimit-reset"])
+            # Could be epoch seconds or seconds-until-reset; handle both.
+            return max(1.0, v - time.time() if v > 1e9 else v)
+        except ValueError:
+            pass
+    return 10.0
+
+
+# ---------------------------------------------------------------- mock
+@dataclass
+class _MockJob:
+    id: str
+    email: str
+    name: str
+    smiles: str
+    num_steps: int
+    project_id: str
+    created: float
+    fail: bool = False
+
+
+@dataclass
+class MockBackend:
+    """Simulated SynovAI responses for local testing (no connection to SynovAI). Behaviour triggers:
+
+    - email containing 'notenrolled'          -> student_not_enrolled
+    - molecule name containing 'blocked'      -> compound_blocked
+    - molecule name containing 'dangerous'    -> dangerous_target
+    - molecule name containing 'failrun'      -> job ends in error
+    - molecule name containing 'busy'         -> first POST gets 429 class_busy (Retry-After 1)
+    - email containing 'twoprojects'          -> two open projects (student must pick)
+    - email containing 'group2' / 'group3'    -> SynovAI group 2 / 3 (default Group 1)
+    Jobs: queued for the first third of MOCK_JOB_SECONDS, then running, then success.
+    Approve a group from /dev/mock (or MockBackend.approve(email)).
+    """
+
+    job_seconds: int = 60
+    allowed_lengths: list[int] = field(default_factory=lambda: [2, 4, 7])
+    runs_per_student: int = 2
+    clock: Any = time.time
+    runs_used: dict[str, int] = field(default_factory=dict)
+    locked_groups: set[str] = field(default_factory=set)
+    jobs: dict[str, _MockJob] = field(default_factory=dict)
+    calls: list[tuple[str, str]] = field(default_factory=list)
+    _busy_once: set[str] = field(default_factory=set)
+
+    @staticmethod
+    def group_of(email: str) -> str:
+        # The real class puts everyone in Group 1. An email containing 'group2' or 'group3'
+        # lands in that group, to try the control panel's group rule.
+        for n in (2, 3):
+            if f"group{n}" in email:
+                return f"Group {n}"
+        return "Group 1"
+
+    def approve(self, email: str) -> None:
+        self.locked_groups.add(self.group_of(email))
+
+    def _projects(self, email: str) -> list[dict]:
+        group = self.group_of(email)
+        left = max(self.runs_per_student - self.runs_used.get(email, 0), 0)
+        projs = [{
+            "id": "mockproj001", "title": "Project 1: plan a route",
+            "brief": "Choose a drug-like target and plan a synthesis.", "target_smiles": None,
+            "due_at": "2027-02-15T05:00:00.000Z", "group_work": True,
+            "runs_left": {"predict_route": left, "super_sample": 1},
+            "group": {"name": group, "locked": group in self.locked_groups},
+        }]
+        if "twoprojects" in email:
+            projs.append({**projs[0], "id": "mockproj002", "title": "Project 2: alternative route",
+                          "group": {"name": group, "locked": False}})
+        return projs
+
+    async def request(self, method: str, path: str, params=None, json=None) -> RawResponse:
+        self.calls.append((method, path))
+        ok = lambda b, s=200: RawResponse(s, {}, b)  # noqa: E731
+        err = lambda s, code, msg, **kw: RawResponse(s, kw.pop("headers", {}), {"status": "error", "code": code, "error": msg, **kw})  # noqa: E731
+
+        if method == "GET" and path == "/class/projects":
+            email = (params or {}).get("on_behalf_of", "")
+            if "notenrolled" in email:
+                return ok({"status": "error", "code": "student_not_enrolled",
+                           "error": "This email is not enrolled in the SynovAI class."})
+            return ok({"status": "success", "class": {"id": "mockclass", "name": "CHM 310 Organic II (mock)"},
+                       "run_types": ["predict_route", "super_sample"], "allowed_lengths": self.allowed_lengths,
+                       "closes_at": "2027-05-01T00:00:00.000Z", "projects": self._projects(email)})
+
+        if method == "POST" and path == "/execute":
+            j = json or {}
+            email, name = j.get("on_behalf_of", ""), j.get("name", "")
+            params_ = j.get("params") or {}
+            steps = params_.get("num_steps")
+            if j.get("tool") != "predict_route" or not params_.get("smiles") or not email:
+                return err(400, "invalid_request", "Missing tool, on_behalf_of or params.smiles.")
+            if "notenrolled" in email:
+                return err(404, "student_not_enrolled", "This email is not enrolled in the SynovAI class.")
+            lname = name.lower()
+            if "busy" in lname and email not in self._busy_once:
+                self._busy_once.add(email)
+                return err(429, "class_busy", "Too many class runs at once. Retry shortly.", headers={"retry-after": "1"})
+            projs = self._projects(email)
+            pid = j.get("class_project")
+            if not pid:
+                if len(projs) > 1:
+                    return err(400, "class_project_required", "Several projects are open; choose one.",
+                               projects=[{"id": p["id"], "title": p["title"]} for p in projs])
+                pid = projs[0]["id"]
+            proj = next((p for p in projs if p["id"] == pid), None)
+            if proj is None:
+                return err(400, "invalid_request", "Unknown class_project.")
+            if proj["group"]["locked"]:
+                return err(409, "project_locked", "Your group's route has already been approved by the teacher.")
+            if steps not in self.allowed_lengths:
+                return err(403, "lengths_not_allowed", f"num_steps must be one of {self.allowed_lengths}.")
+            if proj["runs_left"]["predict_route"] <= 0:
+                return err(422, "run_limit_reached", "You have no predict_route runs left.", limit="student")
+            if "dangerous" in lname:
+                return err(403, "dangerous_target", "This target was refused by the SynovAI safety check.")
+            if "blocked" in lname:
+                return err(403, "compound_blocked", "This compound is on the SynovAI block list.")
+            self.runs_used[email] = self.runs_used.get(email, 0) + 1
+            jid = "mockjob" + hashlib.sha1(f"{email}{name}{self.clock()}{len(self.jobs)}".encode()).hexdigest()[:10]
+            self.jobs[jid] = _MockJob(jid, email, name, params_["smiles"], steps, pid, self.clock(),
+                                      fail="failrun" in lname)
+            return ok({"status": "accepted", "job_id": jid, "poll_url": f"/api/v1/jobs/{jid}",
+                       "view_url": f"https://mock.synovai.invalid/tasks/{jid}",
+                       "project_url": "https://mock.synovai.invalid/projects/mockgroup",
+                       "queue_position": 2, "class_project": pid, "on_behalf_of": email,
+                       "tool": "predict_route", "cost_usd": 0}, 202)
+
+        if method == "GET" and path.startswith("/jobs/"):
+            job = self.jobs.get(path.rsplit("/", 1)[-1])
+            if job is None:
+                return err(404, "not_found", "Job not found")
+            age = self.clock() - job.created
+            view = f"https://mock.synovai.invalid/tasks/{job.id}"
+            if age < self.job_seconds:
+                qp = 1 if age < self.job_seconds / 3 else None
+                return ok({"status": "running", "queue_position": qp, "view_url": view})
+            if job.fail:
+                return ok({"status": "error", "error": "No routes found for this target (mock).", "view_url": view})
+            return ok({"status": "success", "view_url": view, "result": _mock_result(job.smiles)})
+
+        return err(403, "class_key_scope", "This key can't call that endpoint.")
+
+
+def _mock_result(smiles: str) -> dict:
+    """A made-up route tree in SynovAI's result shape (path_dicts / max_conf_idx), for the mock only.
+
+    The chemistry is not real: the target is "made" from itself plus two common reagents, so the
+    route explainer has something of the right shape to draw in test mode.
+    """
+    def md(rxn, reagents, solvents, y, sd):
+        return {"rxn_type": rxn, "est_yield": y, "std_yield": sd, "top_reagent": reagents,
+                "top_solvent": solvents, "scalabilityindex": 8, "confidenceestimate": 9}
+    first = {"smiles": smiles, "children": [{"smiles": smiles}, {"smiles": "CC(=O)OC(C)=O"}],
+             "reference_metadata": md("Mockacetylation", ["c1ccncc1"], ["ClCCl"], 85, 10)}
+    route = {"smiles": smiles, "children": [first],
+             "reference_metadata": md("Mockdeprotection", ["O[Na]"], ["CO", "O"], 90, 5),
+             "route_scores": {"average_confidence": 9, "no_reference_count": 0, "average_scalability": 8}}
+    return {"path_dicts": [route], "max_conf_idx": 0}

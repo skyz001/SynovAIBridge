@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% set page = 'subs' %}
+{% block title %}#{{ sub.id }} {{ sub.molecule_name }} · SynBBAIbridge{% endblock %}
+{% block main_class %}wide{% endblock %}
+{% block head %}{% if sub.status in ('queued','running','submitting') %}<meta http-equiv="refresh" content="60">{% endif %}{% endblock %}
+{% block body %}
+{% include "admin/_nav.html" %}
+<p><a href="/admin/submissions">← All submissions</a></p>
+<h1>#{{ sub.id }} {{ sub.molecule_name }} <span class="pill {{ sub.status }}">{{ labels[sub.status] }}{% if sub.status == 'queued' and sub.queue_position %} (position {{ sub.queue_position }}){% endif %}</span>{% if sub.flagged %} <span class="flag">⚑ Flagged</span>{% endif %}</h1>
+{% if sub.error_text %}<div class="msg bad">{% if sub.error_code %}<code>{{ sub.error_code }}</code>: {% endif %}{{ sub.error_text }}</div>{% endif %}
+{% for w in warnings %}<div class="msg warn">{{ w }}</div>{% endfor %}
+
+<div class="grid">
+  <div class="card mol">{{ svg | safe }}</div>
+  <div class="card"><table>
+    <tr><th>Student</th><td><a href="/admin/submissions?student={{ sub.sso_email | urlencode }}">{{ sub.sso_email }}</a></td></tr>
+    <tr><th>Group</th><td>{{ group_of(sub) }}
+      {% if sub.bridge_group and sub.synovai_group and sub.bridge_group != sub.synovai_group %}<br><span class="muted">Panel group was {{ sub.bridge_group }}; SynovAI filed it under {{ sub.synovai_group }}</span>{% endif %}
+      {% if sub.block_group and sub.block_group != group_of(sub) %}<br><span class="muted">Bot block said {{ sub.block_group }}</span>{% endif %}</td></tr>
+    <tr><th>Molecule name</th><td>{{ sub.molecule_name }}</td></tr>
+    <tr><th>Formula</th><td>{{ sub.formula or '' }}</td></tr>
+    <tr><th>SMILES (as sent)</th><td class="mono">{{ sub.canonical_smiles or sub.smiles }}</td></tr>
+    {% if sub.canonical_smiles and sub.canonical_smiles != sub.smiles %}<tr><th>SMILES (from bot)</th><td class="mono">{{ sub.smiles }}</td></tr>{% endif %}
+    <tr><th>InChIKey</th><td class="mono">{{ sub.inchikey or '' }}</td></tr>
+    <tr><th>Name check</th><td>{% if sub.name_check == 'match' %}<span class="pill done">Name matches structure</span>{% else %}<span class="pill queued">{{ sub.name_check or 'n/a' }}</span>{% endif %}</td></tr>
+    <tr><th>Route length</th><td>{{ sub.route_steps }} steps</td></tr>
+    <tr><th>Rationale</th><td>{{ sub.rationale }}</td></tr>
+  </table></div>
+</div>
+
+<div class="grid">
+<div class="card">
+  <h2>SynovAI run</h2>
+  <table>
+    <tr><th>Project</th><td>{{ sub.project_title or '' }}</td></tr>
+    <tr><th>Job ID</th><td class="mono">{{ sub.job_id or 'not sent' }}</td></tr>
+    {% if sub.view_url %}<tr><th>Links</th><td><a href="{{ sub.view_url }}" target="_blank" rel="noopener">Result in SynovAI</a>{% if sub.project_url %} · <a href="{{ sub.project_url }}" target="_blank" rel="noopener">Group project</a>{% endif %}</td></tr>{% endif %}
+    {% if result.routes is not none and result.routes is defined %}<tr><th>Routes returned</th><td>{{ result.routes }}</td></tr>{% endif %}
+    <tr><th>Pasted</th><td>{{ sub.created_at | replace('T',' ') | replace('Z',' UTC') }}</td></tr>
+    <tr><th>Sent</th><td>{{ (sub.submitted_at or '') | replace('T',' ') | replace('Z',' UTC') }}</td></tr>
+    <tr><th>Finished</th><td>{{ (sub.finished_at or '') | replace('T',' ') | replace('Z',' UTC') }}</td></tr>
+    <tr><th>Approved</th><td>{{ (sub.approved_at or '') | replace('T',' ') | replace('Z',' UTC') }}</td></tr>
+  </table>
+  {% if sub.job_id %}
+  <form method="post" action="/admin/submissions/{{ sub.id }}/refresh" style="margin-top:10px">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Check SynovAI now</button>
+    <span class="muted">Uses one call from the class's shared limit.</span>
+  </form>
+  {% endif %}
+  {% if result.pretty %}<details style="margin-top:10px"><summary>Raw result from SynovAI</summary><pre class="transcript">{{ result.pretty }}</pre></details>{% endif %}
+  <p class="muted" style="margin-top:12px">Approve or reject the route in SynovAI. The bridge sees an approval within about 5 minutes.</p>
+</div>
+
+<div class="card">
+  <h2>Instructor actions</h2>
+  <form method="post" action="/admin/submissions/{{ sub.id }}/note">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p><label>Private note (students never see this)<br><textarea name="note" style="min-height:80px;font-family:inherit">{{ sub.admin_note or '' }}</textarea></label></p>
+    <p><label><input type="checkbox" name="flagged" value="1" {% if sub.flagged %}checked{% endif %}> Flag for follow-up</label></p>
+    <p><button>Save note</button></p>
+  </form>
+  <form method="post" action="/admin/submissions/{{ sub.id }}/group" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Bridge group <input type="text" name="group" value="{{ sub.bridge_group or '' }}" maxlength="60"></label>
+    <button class="secondary">Change</button>
+  </form>
+  {% if sub.status == 'submit_unknown' %}
+  <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
+  <h3 style="font-size:1rem">Unclear whether it reached SynovAI</h3>
+  <p class="muted">Look in the student's group project in SynovAI. If the run is there, paste its job ID or task link so the bridge tracks it. If it isn't, void this one so the student can submit again.</p>
+  <form method="post" action="/admin/submissions/{{ sub.id }}/link-job" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="text" name="job_id" placeholder="Job ID or task link" required>
+    <button class="secondary">Link run</button>
+  </form>
+  {% endif %}
+  {% if voidable %}
+  <hr style="border:0;border-top:1px solid var(--line);margin:16px 0">
+  <form method="post" action="/admin/submissions/{{ sub.id }}/void" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="text" name="reason" placeholder="Reason (shown to the student)" maxlength="300">
+    <button class="secondary">Void submission</button>
+  </form>
+  {% endif %}
+</div>
+</div>
+
+{% include "_routes.html" %}
+
+<div class="card">
+  <h2>Transcript</h2>
+  <p class="muted">Written by the BoodleBox bot from its memory of the chat. It may be condensed on long conversations.</p>
+  {% for t in turns %}<div class="turn {{ t.who }}">{% if t.who %}<span class="who">{{ t.who }}</span>{% endif %}{{ t.text }}</div>{% endfor %}
+  <details style="margin-top:12px"><summary>Exact block the student pasted</summary><pre class="transcript">{{ sub.raw_block }}</pre></details>
+  <details style="margin-top:8px"><summary>SynovAI pre-check at paste time</summary><pre class="transcript">{{ precheck }}</pre></details>
+</div>
+
+<div class="grid">
+<div class="card">
+  <h2>This student's submissions</h2>
+  <table class="list">{% for o in others %}
+    <tr><td>{% if o.id == sub.id %}<strong>#{{ o.id }}</strong>{% else %}<a href="/admin/submissions/{{ o.id }}">#{{ o.id }}</a>{% endif %}</td><td>{{ o.molecule_name }}</td><td><span class="pill {{ o.status }}">{{ labels[o.status] }}</span></td><td class="muted">{{ o.created_at[:10] }}</td></tr>
+  {% endfor %}</table>
+</div>
+<div class="card">
+  <h2>Same molecule elsewhere</h2>
+  {% if same %}<table class="list">{% for o in same %}
+    <tr><td><a href="/admin/submissions/{{ o.id }}">#{{ o.id }}</a></td><td>{{ o.sso_email }}</td><td>{{ group_of(o) }}</td><td><span class="pill {{ o.status }}">{{ labels[o.status] }}</span></td></tr>
+  {% endfor %}</table>{% else %}<p class="muted">No other submission has this structure.</p>{% endif %}
+  {% if audit %}<h2 style="margin-top:16px">Changes</h2><table class="list">{% for e in audit %}
+    <tr><td class="muted">{{ e.at[:16] | replace('T',' ') }}</td><td>{{ e.actor }}</td><td>{{ e.action }}: {{ e.detail }}</td></tr>{% endfor %}</table>{% endif %}
+</div>
+</div>
+{% endblock %}

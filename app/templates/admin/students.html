@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% set page = 'students' %}
+{% block title %}Students · SynBBAIbridge{% endblock %}
+{% block main_class %}wide{% endblock %}
+{% block body %}
+<h1>Students</h1>
+{% include "admin/_nav.html" %}
+<div class="card scroll">
+<p class="muted">Counts from the bridge's records. SynovAI's own run limits are what decide whether a student can submit again.</p>
+<table class="list">
+<tr><th>Student</th><th>Group</th><th>Runs sent</th><th>In progress</th><th>Done</th><th>Approved</th><th>Problems</th><th>Unsent drafts</th><th>Last activity</th></tr>
+{% for s in students %}
+<tr><td><a href="/admin/submissions?student={{ s.sso_email | urlencode }}">{{ s.sso_email }}</a></td><td>{{ s.grp or '' }}</td>
+<td>{{ s.runs_sent }}</td><td>{{ s.active }}</td><td>{{ s.done }}</td><td>{{ s.approved }}</td>
+<td>{% if s.problems %}<span class="flag">{{ s.problems }}</span>{% else %}0{% endif %}</td><td>{{ s.drafts }}</td>
+<td class="muted">{{ (s.last_activity or '')[:16] | replace('T',' ') }}</td></tr>
+{% else %}<tr><td colspan="9" class="muted">No students yet.</td></tr>{% endfor %}
+</table>
+</div>
+{% endblock %}

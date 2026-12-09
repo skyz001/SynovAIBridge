@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Sign in · SynBBAIbridge{% endblock %}
+{% block body %}
+<h1>Sign in</h1>
+<div class="card">
+{% if settings.sso_mode == 'dev' %}
+  <p>This is the <strong>test sign-in</strong>. Real use will go through Huntington SSO.</p>
+  {% if error %}<div class="msg bad">{{ error }}</div>{% endif %}
+  <form method="post" action="/login">
+    <label>Email<br><input type="email" name="email" required autofocus placeholder="jdoe@huntington.edu" style="width:320px"></label>
+    {% if settings.test_login_password %}<p><label>Test password<br><input type="password" name="password" required style="width:320px;font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)"></label></p>{% endif %}
+    <p><button>Sign in</button></p>
+  </form>
+{% else %}
+  {% if error %}<div class="msg bad">{{ error }}</div>{% endif %}
+  <p>Use your Huntington Microsoft account (the one you use for email).</p>
+  <p><a class="btn" href="/sso/start">Sign in with Huntington SSO</a></p>
+{% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% set page = 'audit' %}
+{% block title %}Activity log · SynBBAIbridge{% endblock %}
+{% block main_class %}wide{% endblock %}
+{% block body %}
+<h1>Activity log</h1>
+{% include "admin/_nav.html" %}
+<div class="card scroll">
+<p class="muted">Every change made from this panel, newest first.</p>
+<table class="list">
+<tr><th>When (UTC)</th><th>Who</th><th>What</th><th>Submission</th><th>Details</th></tr>
+{% for e in entries %}
+<tr><td class="muted">{{ e.at | replace('T',' ') | replace('Z','') }}</td><td>{{ e.actor }}</td><td>{{ e.action }}</td>
+<td>{% if e.sub_id %}<a href="/admin/submissions/{{ e.sub_id }}">#{{ e.sub_id }}</a>{% endif %}</td><td>{{ e.detail }}</td></tr>
+{% else %}<tr><td colspan="5" class="muted">No admin actions yet.</td></tr>{% endfor %}
+</table>
+</div>
+{% endblock %}

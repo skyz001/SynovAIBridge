@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Confirm · SynBBAIbridge{% endblock %}
+{% block body %}
+<h1>Check and confirm</h1>
+<p class="muted">Each run is limited. Nothing has been sent to SynovAI yet.</p>
+{% if error %}<div class="msg bad">{{ error }}</div>{% endif %}
+{% for w in warnings %}<div class="msg warn">{{ w }}</div>{% endfor %}
+<div class="grid">
+  <div class="card mol">{{ svg | safe }}</div>
+  <div class="card">
+    <table>
+      <tr><th>Molecule</th><td><strong>{{ sub.molecule_name }}</strong></td></tr>
+      <tr><th>Formula</th><td>{{ sub.formula }}</td></tr>
+      <tr><th>SMILES</th><td class="mono">{{ sub.canonical_smiles }}</td></tr>
+      <tr><th>Name check</th><td>{% if sub.name_check == 'match' %}<span class="pill done">Matches name</span>{% elif sub.name_check == 'skipped' %}<span class="pill">Not checked</span>{% else %}<span class="pill queued">Check drawing</span>{% endif %}</td></tr>
+      <tr><th>Group</th><td>{{ sub.bridge_group or sub.synovai_group or sub.block_group }}{% if sub.synovai_group and sub.bridge_group and sub.synovai_group != sub.bridge_group %} <span class="muted">(SynovAI: {{ sub.synovai_group }})</span>{% endif %}</td></tr>
+      <tr><th>Class</th><td>{{ class_name }}</td></tr>
+    </table>
+  </div>
+</div>
+<div class="card">
+  <form method="post" action="/confirm/{{ sub.id }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if projects|length > 1 %}
+      <p><label>Project<br><select name="class_project" required>{% for p in projects %}<option value="{{ p.id }}">{{ p.title }} ({{ p.runs_left.predict_route }} runs left)</option>{% endfor %}</select></label></p>
+    {% else %}
+      <input type="hidden" name="class_project" value="{{ projects[0].id }}">
+      <p><strong>{{ projects[0].title }}</strong> · <span class="muted">{{ projects[0].runs_left.predict_route }} route run(s) left</span></p>
+    {% endif %}
+    <p><label>Target route length (steps)<br><select name="route_steps">{% for n in allowed_lengths %}<option value="{{ n }}" {% if n == default_steps %}selected{% endif %}>{{ n }} steps{% if n == sub.route_steps %} (from the bot){% endif %}</option>{% endfor %}</select></label>
+      <br><span class="muted">A target, not a hard limit; routes can come back longer.</span></p>
+    <p><strong>Rationale:</strong> {{ sub.rationale }}</p>
+    <p><button>Submit to SynovAI</button></p>
+  </form>
+  <form method="post" action="/cancel/{{ sub.id }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Cancel</button></form>
+</div>
+{% endblock %}

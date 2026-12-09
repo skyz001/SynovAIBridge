@@ -1,0 +1,407 @@
+"""SynBBAIbridge web app: sign in -> paste -> check -> confirm -> submit -> status."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from contextlib import asynccontextmanager
+from functools import lru_cache
+from pathlib import Path
+from typing import Optional
+
+from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
+from starlette.middleware.sessions import SessionMiddleware
+
+from . import admin, auth, chem, explain, poller
+from .entra import EntraClient, EntraConfig, SSOError
+from .config import Settings, load_settings
+from .mode import MODE_LABELS, Bridge
+from .parse import ParseError, parse_block
+from .store import Store, now_iso
+from .synovai import MockBackend, SynovAIError
+
+log = logging.getLogger("synbbaibridge")
+TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+TEMPLATES.env.filters["chemname"] = lambda smi: explain.name_of(smi or "") or explain.formula_of(smi or "")
+
+STATUS_LABELS = {
+    "draft": "Not submitted yet",
+    "submitting": "Sending to SynovAI…",
+    "queued": "Queued",
+    "running": "Running",
+    "done": "Done: awaiting instructor review",
+    "failed": "Run failed",
+    "refused": "Not accepted by SynovAI",
+    "submit_unknown": "Unclear whether it was sent",
+    "approved": "Approved by instructor",
+    "cancelled": "Cancelled",
+    "void": "Voided by instructor",
+}
+
+# What happens to a draft when POST /execute fails with this code.
+RETRY_CODES = {"class_busy", "engine_busy", "rate_limit_exceeded", "bridge_busy", "models_unavailable",
+               "submit_failed", "class_project_required", "lengths_not_allowed"}
+STUDENT_HINTS = {
+    "student_not_enrolled": "Your email isn't enrolled in the SynovAI class. Ask your instructor to add you.",
+    "project_closed": "The project isn't open for runs right now.",
+    "project_locked": "Your group's route has already been approved, so no more runs are needed.",
+    "run_limit_reached": "You (or your group) have used all available runs.",
+    "run_type_not_allowed": "This class doesn't allow route predictions. Tell your instructor.",
+    "dangerous_target": "SynovAI's safety check refused this molecule. Choose another target with the bot.",
+    "compound_blocked": "This molecule is on SynovAI's block list. Choose another target with the bot.",
+    "invalid_smiles": "SynovAI couldn't read the structure. Ask the bot for a corrected block.",
+    "addon_inactive": "The SynovAI class add-on is switched off or outside its dates. Tell your instructor.",
+    "key_inactive": "The bridge's SynovAI access is not active. Tell your instructor.",
+    "class_key_scope": "The bridge's SynovAI access is misconfigured. Tell your instructor.",
+}
+
+
+def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[MockBackend] = None,
+               name_resolver=None, start_poller: bool = True, entra_http=None,
+               live_backend_factory=None) -> FastAPI:
+    settings = settings or load_settings()
+    store = Store(settings.db_path)
+    # The simulator always exists: test runs made before a switch to publish mode still finish.
+    mock = mock_backend or MockBackend(job_seconds=settings.mock_job_seconds,
+                                       allowed_lengths=settings.mock_allowed_lengths,
+                                       runs_per_student=settings.mock_runs_per_student)
+    bridge = Bridge(settings, store, mock, live_backend_factory)
+    entra = None
+    if settings.sso_mode == "oidc":
+        entra = EntraClient(EntraConfig(tenant_id=settings.entra_tenant_id, client_id=settings.entra_client_id,
+                                        client_secret=settings.entra_client_secret,
+                                        allowed_domain=settings.student_email_domain,
+                                        email_claims=tuple(settings.entra_email_claims)), http=entra_http)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        task = None
+        if start_poller:
+            task = asyncio.create_task(poller.run_forever(store, bridge, settings.poll_job_seconds,
+                                                          settings.approval_check_seconds))
+        log.info("SynBBAIbridge started: mode=%s, sign-in=%s", bridge.mode, settings.sso_mode)
+        if bridge.live_blocked:
+            log.warning("Publish mode is chosen but there is no usable SynovAI key; running in test mode")
+        yield
+        if task:
+            task.cancel()
+        await bridge.aclose()
+        if entra:
+            await entra.aclose()
+
+    app = FastAPI(title="SynBBAIbridge", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(SessionMiddleware, secret_key=settings.session_secret, same_site="lax",
+                       https_only=settings.public or settings.synovai_mode == "live", max_age=8 * 3600)
+    app.state.settings, app.state.store, app.state.bridge = settings, store, bridge
+    app.state.mock = mock
+
+    def render(request: Request, name: str, status_code: int = 200, **ctx):
+        ctx.setdefault("panel", store.get_settings())
+        mode = bridge.mode
+        ctx.update(mode=mode, mode_label=MODE_LABELS[mode], live_blocked=bridge.live_blocked)
+        ctx.update(request=request, email=auth.current_email(request), settings=settings,
+                   is_instructor=auth.is_instructor(request), labels=STATUS_LABELS,
+                   csrf=auth.csrf_token(request) if auth.current_email(request) else "")
+        return TEMPLATES.TemplateResponse(request, name, ctx, status_code=status_code)
+
+    def own(request: Request, sub_id: int) -> dict:
+        email = auth.require_email(request)
+        sub = store.get(sub_id)
+        if not sub or (sub["sso_email"] != email and not auth.is_instructor(request)):
+            raise HTTPException(404, "Submission not found")
+        return sub
+
+    # ------------------------------------------------------------ pages
+    @app.get("/health")
+    async def health():
+        return JSONResponse({"ok": True, "synovai_mode": bridge.mode, "sso_mode": settings.sso_mode,
+                             "calls_available_this_minute": bridge.client.limiter.available()})
+
+    @app.get("/", response_class=HTMLResponse)
+    async def home(request: Request):
+        return RedirectResponse("/submit" if auth.current_email(request) else "/login", 303)
+
+    @app.get("/login", response_class=HTMLResponse)
+    async def login_page(request: Request):
+        return render(request, "login.html", error=None)
+
+    @app.post("/login", response_class=HTMLResponse)
+    async def login(request: Request, email: str = Form(""), password: str = Form("")):
+        if settings.sso_mode != "dev":
+            raise HTTPException(404)
+        email = email.strip().lower()
+        err = auth.dev_login_error(settings, email, password, auth.test_login_allowed(app))
+        if err:
+            await asyncio.sleep(1)  # slow down password guessing
+            return render(request, "login.html", 400, error=err)
+        auth.sign_in(request, email)
+        return RedirectResponse("/submit", 303)
+
+    @app.get("/sso/start")
+    async def sso_start(request: Request):
+        if not entra:
+            raise HTTPException(404)
+        redirect_uri = settings.entra_redirect_uri or str(request.url_for("auth_callback"))
+        return RedirectResponse(entra.start(request.session, redirect_uri), 303)
+
+    @app.get("/auth/callback", name="auth_callback", response_class=HTMLResponse)
+    async def auth_callback(request: Request):
+        if not entra:
+            raise HTTPException(404)
+        try:
+            email = await entra.finish(request.session, dict(request.query_params))
+        except SSOError as exc:
+            log.warning("SSO sign-in failed: %s", exc.detail)
+            return render(request, "login.html", 400, error=exc.message)
+        auth.sign_in(request, email)
+        log.info("SSO sign-in: %s", email)
+        return RedirectResponse("/submit", 303)
+
+    @app.post("/logout")
+    async def logout(request: Request):
+        request.session.clear()
+        if entra:
+            # Also end the Microsoft session, so the next person on a shared computer starts clean.
+            return RedirectResponse(entra.logout_redirect(str(request.url_for("login_page"))), 303)
+        return RedirectResponse("/login", 303)
+
+    @app.get("/submit", response_class=HTMLResponse)
+    async def submit_page(request: Request):
+        email = auth.require_email(request)
+        return render(request, "submit.html", errors=[], pasted="", subs=store.for_email(email))
+
+    @app.post("/submit", response_class=HTMLResponse)
+    async def submit(request: Request, block: str = Form(""), csrf: str = Form("")):
+        email = auth.require_email(request)
+        auth.check_csrf(request, csrf)
+
+        def fail(errors, code=400):
+            return render(request, "submit.html", code, errors=errors, pasted=block, subs=store.for_email(email))
+
+        panel = store.get_settings()
+        if panel["submissions_open"] != "1":
+            return fail([panel["closed_message"]], 409)
+        try:
+            sub = parse_block(block, settings.student_email_domain)
+        except ParseError as exc:
+            return fail(exc.errors)
+        if sub.student_email != email:
+            return fail([f"The block is for {sub.student_email}, but you're signed in as {email}. "
+                         "You can only submit your own block. If the bot got your email wrong, "
+                         "tell it the right one and ask for a new block."])
+
+        result = await run_in_threadpool(chem.check, sub.smiles, sub.molecule_name, settings.name_check,
+                                         name_resolver)
+        if not result.ok:
+            return fail(result.errors)
+
+        mode = bridge.mode
+        try:
+            pre = await bridge.client_for(mode).get_projects(email)
+        except SynovAIError as exc:
+            return fail([STUDENT_HINTS.get(exc.code, exc.message)])
+        errors, warnings, projects = check_precheck(pre, panel["current_group"], sub.route_steps,
+                                                    panel["group_mismatch"])
+        if errors:
+            return fail(errors)
+
+        sub_id = store.create_draft(
+            sso_email=email, block_email=sub.student_email, block_group=sub.group, run_mode=mode,
+            bridge_group=panel["current_group"],
+            synovai_group=(projects[0].get("group") or {}).get("name"),
+            molecule_name=sub.molecule_name, smiles=sub.smiles,
+            canonical_smiles=result.canonical_smiles, inchikey=result.inchikey, formula=result.formula,
+            name_check=result.name_check, route_steps=sub.route_steps, rationale=sub.rationale,
+            transcript=sub.transcript, raw_block=sub.raw_block,
+            warnings="\n".join(result.warnings + warnings), precheck=json.dumps(pre),
+        )
+        return RedirectResponse(f"/confirm/{sub_id}", 303)
+
+    @app.get("/confirm/{sub_id}", response_class=HTMLResponse)
+    async def confirm_page(request: Request, sub_id: int):
+        sub = own(request, sub_id)
+        if sub["status"] != "draft":
+            return RedirectResponse(f"/status/{sub_id}", 303)
+        return render(request, "confirm.html", **confirm_ctx(sub), error=None)
+
+    @app.post("/confirm/{sub_id}", response_class=HTMLResponse)
+    async def confirm(request: Request, sub_id: int, route_steps: int = Form(...),
+                      class_project: str = Form(""), csrf: str = Form("")):
+        sub = own(request, sub_id)
+        auth.check_csrf(request, csrf)
+        if sub["sso_email"] != auth.current_email(request):
+            raise HTTPException(403, "Only the student can submit their own block.")
+        ctx = confirm_ctx(sub)
+        panel = store.get_settings()
+        if panel["submissions_open"] != "1":
+            return render(request, "confirm.html", 409, **ctx, error=panel["closed_message"])
+        if (sub.get("run_mode") or "mock") != bridge.mode:
+            # Pasted before the instructor switched between test and publish mode: the projects and
+            # run counts on this page came from the other side, so start again.
+            store.update(sub_id, status="cancelled")
+            return render(request, "submit.html", 409, pasted=sub["raw_block"], subs=store.for_email(sub["sso_email"]),
+                          errors=["The bridge switched between test mode and publish mode after you pasted "
+                                  "this block. Nothing was sent. Press Check block again to continue."])
+        if route_steps not in ctx["allowed_lengths"]:
+            return render(request, "confirm.html", 400, **ctx, error="Choose one of the allowed route lengths.")
+        proj = next((p for p in ctx["projects"] if p["id"] == class_project), None)
+        if proj is None:
+            return render(request, "confirm.html", 400, **ctx, error="Choose a project.")
+        if not store.claim_for_submit(sub_id):
+            return RedirectResponse(f"/status/{sub_id}", 303)
+
+        store.update(sub_id, route_steps=route_steps, class_project=proj["id"], project_title=proj.get("title"),
+                     synovai_group=(proj.get("group") or {}).get("name"))
+        try:
+            acc = await bridge.client_for(sub.get("run_mode")).execute(email=sub["sso_email"], class_project=proj["id"],
+                                       name=sub["molecule_name"], smiles=sub["canonical_smiles"] or sub["smiles"],
+                                       num_steps=route_steps)
+        except SynovAIError as exc:
+            log.info("submit %s refused: %s", sub_id, exc.code)
+            if exc.code == "network_error":
+                store.update(sub_id, status="submit_unknown", error_code=exc.code,
+                             error_text="The connection to SynovAI dropped while sending. Check your SynovAI "
+                                        "project before trying again, so you don't use a second run.")
+                return RedirectResponse(f"/status/{sub_id}", 303)
+            hint = STUDENT_HINTS.get(exc.code, "")
+            msg = f"{exc.message} {hint}".strip()
+            if exc.code in RETRY_CODES:
+                store.update(sub_id, status="draft")
+                if exc.retry_after:
+                    msg += f" Try again in about {int(exc.retry_after) + 1} seconds."
+                return render(request, "confirm.html", 409, **confirm_ctx(store.get(sub_id)), error=msg)
+            store.update(sub_id, status="refused", error_code=exc.code, error_text=msg, finished_at=now_iso())
+            return RedirectResponse(f"/status/{sub_id}", 303)
+
+        store.update(sub_id, status="queued" if acc.get("queue_position") else "running",
+                     job_id=acc.get("job_id"), view_url=acc.get("view_url"), project_url=acc.get("project_url"),
+                     queue_position=acc.get("queue_position"), submitted_at=now_iso())
+        return RedirectResponse(f"/status/{sub_id}", 303)
+
+    @app.post("/cancel/{sub_id}")
+    async def cancel(request: Request, sub_id: int, csrf: str = Form("")):
+        own(request, sub_id)
+        auth.check_csrf(request, csrf)
+        store._exec("UPDATE submissions SET status='cancelled' WHERE id=? AND status='draft'", (sub_id,))
+        return RedirectResponse("/submit", 303)
+
+    @app.get("/status/{sub_id}", response_class=HTMLResponse)
+    async def status_page(request: Request, sub_id: int):
+        sub = own(request, sub_id)
+        if sub["status"] == "draft":
+            return RedirectResponse(f"/confirm/{sub_id}", 303)
+        # This page only reads the database; the background poller talks to SynovAI.
+        routes = explain.parse_result(sub.get("job_result")) if sub["status"] in ("done", "approved") else None
+        return render(request, "status.html", sub=sub, routes=routes)
+
+    @app.get("/mol.svg")
+    async def mol_image(request: Request, s: str = ""):
+        """Structure drawing for the route explainer. Signed-in users only; drawn locally with RDKit."""
+        auth.require_email(request)
+        svg = _mol_svg_cached(s[:600])
+        if svg is None:
+            raise HTTPException(404, "Unreadable structure")
+        return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "private, max-age=86400"})
+
+    admin.add_routes(app, store=store, bridge=bridge, settings=settings, render=render, svg=_svg)
+
+    # ------------------------------------------------------------ test-mode helpers (gone in publish mode)
+    def require_test_mode(request: Request) -> None:
+        auth.require_email(request)
+        if not bridge.mock:
+            raise HTTPException(404)
+
+    @app.get("/dev/mock", response_class=HTMLResponse)
+    async def mock_page(request: Request):
+        require_test_mode(request)
+        return render(request, "mock.html", mock=mock)
+
+    @app.post("/dev/mock/approve")
+    async def mock_approve(request: Request, email: str = Form(...), csrf: str = Form("")):
+        require_test_mode(request)
+        auth.check_csrf(request, csrf)
+        mock.approve(email.strip().lower())
+        return RedirectResponse("/dev/mock", 303)
+
+    @app.post("/dev/mock/poll")
+    async def mock_poll(request: Request, csrf: str = Form("")):
+        require_test_mode(request)
+        auth.check_csrf(request, csrf)
+        await poller.poll_once(store, bridge, 0, 0)
+        return RedirectResponse("/dev/mock", 303)
+
+    return app
+
+
+# ---------------------------------------------------------------- helpers
+def open_projects(pre: dict) -> list[dict]:
+    return [p for p in pre.get("projects") or []
+            if (p.get("runs_left") or {}).get("predict_route") is not None]
+
+
+def check_precheck(pre: dict, current_group: str, route_steps: int,
+                   mismatch: str = "warn") -> tuple[list[str], list[str], list[dict]]:
+    """current_group is the submitting group set in the control panel (not the block's GROUP)."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    if "predict_route" not in (pre.get("run_types") or ["predict_route"]):
+        return ["This SynovAI class doesn't allow route predictions. Tell your instructor."], [], []
+    projs = open_projects(pre)
+    if not projs:
+        return ["No SynovAI project is open for route predictions right now."], [], []
+    unlocked = [p for p in projs if not (p.get("group") or {}).get("locked")]
+    if not unlocked:
+        return ["Your group's route has already been approved by the instructor, so no more runs are needed."], [], []
+    usable = [p for p in unlocked if (p["runs_left"]["predict_route"] or 0) > 0]
+    if not usable:
+        return ["You (or your group) have no route-prediction runs left."], [], []
+    syn_group = (usable[0].get("group") or {}).get("name") or ""
+    if syn_group and current_group and _norm(syn_group) != _norm(current_group):
+        if mismatch == "block":
+            return [f"Only {current_group} is submitting right now, but SynovAI has you in {syn_group}. "
+                    "Ask your instructor if this is wrong."], [], []
+        warnings.append(f"The class is submitting for {current_group}, but SynovAI has you in {syn_group}. "
+                        f"SynovAI files the run under {syn_group}. Tell your instructor if that looks wrong.")
+    allowed = pre.get("allowed_lengths") or list(range(2, 9))
+    if route_steps not in allowed:
+        warnings.append(f"Route length {route_steps} isn't allowed in this class. Pick one of "
+                        f"{', '.join(map(str, allowed))} below.")
+    return errors, warnings, usable
+
+
+def confirm_ctx(sub: dict) -> dict:
+    pre = json.loads(sub["precheck"] or "{}")
+    allowed = pre.get("allowed_lengths") or list(range(2, 9))
+    # Group is not re-checked here; the paste step already applied the panel's group rule.
+    _, _, projects = check_precheck(pre, "", sub["route_steps"])
+    default_steps = sub["route_steps"] if sub["route_steps"] in allowed else min(allowed, key=lambda n: abs(n - sub["route_steps"]))
+    return dict(sub=sub, svg=_svg(sub), allowed_lengths=allowed, projects=projects,
+                default_steps=default_steps, class_name=(pre.get("class") or {}).get("name", ""),
+                warnings=[w for w in (sub["warnings"] or "").split("\n") if w])
+
+
+def _svg(sub: dict) -> str:
+    from rdkit import Chem
+    mol = Chem.MolFromSmiles(sub["canonical_smiles"] or sub["smiles"])
+    return chem.mol_svg(mol) if mol else ""
+
+
+@lru_cache(maxsize=1024)
+def _mol_svg_cached(smiles: str) -> Optional[str]:
+    from rdkit import Chem
+    mol = Chem.MolFromSmiles(smiles) if smiles else None
+    if mol is None:
+        return None
+    return chem.mol_svg(mol, 220, 160, background=True)
+
+
+def _norm(s: str) -> str:
+    return " ".join(s.lower().split())
+
+
+def get_app() -> FastAPI:
+    """Entry point: uvicorn app.main:get_app --factory"""
+    return create_app()

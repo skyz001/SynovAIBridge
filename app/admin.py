@@ -1,0 +1,447 @@
+"""Instructor control panel (/admin). Only INSTRUCTOR_EMAILS and admins added in the panel get in.
+
+Everything here reads the bridge's own database. The only SynovAI calls are the explicit
+"Check now" / "Check key" buttons, and they go through the same shared rate limiter as everything
+else and leave the poller's reserve for students.
+
+The SynovAI class key can be pasted here. It is stored encrypted, never shown again (only its
+last 4 characters), never logged and never put in the audit log.
+"""
+from __future__ import annotations
+
+import csv
+import io
+import json
+import re
+from typing import Callable
+
+from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+
+from . import auth, explain, poller
+from .parse import EMAIL_RE
+from .store import STATUS_GROUPS, Store, now_iso
+from .mode import MODE_LABELS, Bridge
+from .synovai import SynovAIError
+
+FILTERS = [("", "All submitted"), ("active", "In progress"), ("attention", "Needs attention"),
+           ("finished", "Finished"), ("refused", "Not accepted"), ("draft", "Drafts (not sent)"),
+           ("void", "Voided"), ("cancelled", "Cancelled by student")]
+
+# Statuses an instructor may void: nothing is running in SynovAI for these.
+VOIDABLE = ("draft", "refused", "failed", "submit_unknown")
+
+CSV_COLUMNS = ["id", "sso_email", "bridge_group", "synovai_group", "block_group", "molecule_name", "smiles",
+               "canonical_smiles", "inchikey", "formula", "name_check", "route_steps", "rationale",
+               "project_title", "status", "job_id", "view_url", "error_code", "error_text", "flagged",
+               "admin_note", "created_at", "submitted_at", "finished_at", "approved_at", "warnings", "transcript"]
+
+SPEAKER_RE = re.compile(r"^(STUDENT|BOT)\s*:\s?(.*)$", re.I)
+JOB_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
+
+
+def transcript_turns(text: str) -> list[dict]:
+    """Split the bot transcript into turns for display. Lines without a speaker join the turn above."""
+    turns: list[dict] = []
+    for line in (text or "").split("\n"):
+        m = SPEAKER_RE.match(line)
+        if m:
+            turns.append({"who": m.group(1).upper(), "text": m.group(2)})
+        elif turns:
+            turns[-1]["text"] += "\n" + line
+        else:
+            turns.append({"who": "", "text": line})
+    return turns
+
+
+def route_summary(job_result: str | None) -> dict:
+    if not job_result:
+        return {}
+    try:
+        data = json.loads(job_result)
+    except ValueError:
+        return {"pretty": job_result}
+    routes = data.get("path_dicts") if isinstance(data, dict) else None
+    return {"routes": len(routes) if isinstance(routes, list) else None,
+            "pretty": json.dumps(data, indent=2)[:200_000]}
+
+
+def group_of(sub: dict) -> str:
+    return sub.get("synovai_group") or sub.get("bridge_group") or sub.get("block_group") or ""
+
+
+# A class key is a single token: printable ASCII, no spaces. Length limits are generous on purpose.
+KEY_RE = re.compile(r"^[\x21-\x7e]{16,512}$")
+# Answers from GET /class/projects that prove the key itself works.
+KEY_OK_CODES = {"student_not_enrolled"}
+KEY_BAD_CODES = {"key_inactive", "addon_inactive", "class_key_scope", "http_401", "unauthorized",
+                 "invalid_api_key", "invalid_key"}
+
+
+def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: Callable,
+               svg: Callable) -> None:
+
+    def require_admin(request: Request) -> str:
+        email = auth.require_email(request)
+        if not auth.is_instructor(request):
+            raise HTTPException(403, "Instructors only")
+        return email
+
+    def admin_post(request: Request, csrf: str) -> str:
+        email = require_admin(request)
+        auth.check_csrf(request, csrf)
+        return email
+
+    def get_sub(sub_id: int) -> dict:
+        sub = store.get(sub_id)
+        if not sub:
+            raise HTTPException(404, "Submission not found")
+        return sub
+
+    def go(request: Request, url: str, msg: str = "") -> RedirectResponse:
+        if msg:
+            request.session["flash"] = msg
+        return RedirectResponse(url, 303)
+
+    def back(request: Request, sub_id: int, msg: str = "") -> RedirectResponse:
+        return go(request, f"/admin/submissions/{sub_id}", msg)
+
+    # ------------------------------------------------------------ old URLs
+    @app.get("/instructor")
+    async def instructor_redirect():
+        return RedirectResponse("/admin", 303)
+
+    @app.get("/instructor/{sub_id}")
+    async def instructor_detail_redirect(sub_id: int):
+        return RedirectResponse(f"/admin/submissions/{sub_id}", 303)
+
+    # ------------------------------------------------------------ dashboard
+    @app.get("/admin", response_class=HTMLResponse)
+    async def dashboard(request: Request):
+        require_admin(request)
+        counts = store.status_counts()
+        tiles = {k: sum(counts.get(s, 0) for s in v) for k, v in STATUS_GROUPS.items()}
+        tiles["total"] = sum(n for s, n in counts.items() if s not in ("draft", "cancelled"))
+        tiles["approved"] = counts.get("approved", 0)
+        attention = store.search(status="attention", limit=20) + store.search(flagged=True, limit=20)
+        seen, attention_unique = set(), []
+        for s in attention:
+            if s["id"] not in seen:
+                seen.add(s["id"])
+                attention_unique.append(s)
+        tiles["attention"] = len(attention_unique)
+        known_groups = sorted(set(store.groups()) | {f"Group {n}" for n in range(1, 7)},
+                              key=lambda g: (len(g), g))
+        fixed, extra = auth.admin_emails(app)
+        client = bridge.client
+        mode = bridge.mode
+        other = "mock" if mode == "live" else "live"
+        resp = render(request, "admin/dashboard.html", key=bridge.key_info(), chosen_mode=bridge.chosen_mode,
+                      pilots=sorted(auth.pilot_emails(app)), env_pilots=sorted(settings.dev_login_allowed_emails),
+                      other_active=store.count_active(other), mode_changed_at=store.setting("mode_changed_at"),
+                      mode_labels=MODE_LABELS, tiles=tiles, attention=attention_unique,
+                      active=store.search(status="active", limit=50), audit=store.audit_entries(15),
+                      known_groups=known_groups, calls_available=client.limiter.available(),
+                      calls_per_min=client.limiter.per_minute, reserve=poller.RESERVE,
+                      group_of=group_of,
+                      fixed_admins=sorted(fixed), extra_admins=sorted(extra), msg=request.session.pop("flash", ""))
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.post("/admin/settings")
+    async def save_settings(request: Request, csrf: str = Form(""), current_group: str = Form(""),
+                            submissions_open: str = Form(""), closed_message: str = Form(""),
+                            group_mismatch: str = Form("warn")):
+        actor = admin_post(request, csrf)
+        old = store.get_settings()
+        new = {
+            "current_group": " ".join(current_group.split())[:60] or old["current_group"],
+            "submissions_open": "1" if submissions_open == "1" else "0",
+            "closed_message": " ".join(closed_message.split())[:300] or old["closed_message"],
+            "group_mismatch": group_mismatch if group_mismatch in ("warn", "block") else "warn",
+        }
+        changes = []
+        for k, v in new.items():
+            if v != old[k]:
+                store.set_setting(k, v)
+                changes.append(f"{k}: {old[k]!r} → {v!r}")
+        if changes:
+            store.audit(actor, "settings", "; ".join(changes))
+        return go(request, "/admin", "Saved." if changes else "No changes.")
+
+    @app.post("/admin/admins")
+    async def edit_admins(request: Request, csrf: str = Form(""), add: str = Form(""), remove: str = Form("")):
+        actor = admin_post(request, csrf)
+        fixed, extra = auth.admin_emails(app)
+        add, remove = add.strip().lower(), remove.strip().lower()
+        msg = "No changes."
+        if add:
+            if not EMAIL_RE.match(add):
+                msg = "That isn't an email address."
+            elif add not in fixed | extra:
+                extra.add(add)
+                store.audit(actor, "add_admin", add)
+                msg = f"Added {add}."
+        if remove and remove in extra:
+            if remove == actor:
+                msg = "You can't remove yourself."
+            else:
+                extra.discard(remove)
+                store.audit(actor, "remove_admin", remove)
+                msg = f"Removed {remove}."
+        store.set_setting("extra_admins", ",".join(sorted(extra)))
+        return go(request, "/admin", msg)
+
+    # ------------------------------------------------------------ mode and key
+    @app.post("/admin/mode")
+    async def set_mode(request: Request, csrf: str = Form(""), mode: str = Form(""), confirm: str = Form("")):
+        actor = admin_post(request, csrf)
+        if mode not in MODE_LABELS:
+            return go(request, "/admin", "Choose test mode or publish mode.")
+        if mode == bridge.chosen_mode and not bridge.live_blocked:
+            return go(request, "/admin", f"Already in {MODE_LABELS[mode].lower()}.")
+        if mode == "live":
+            if not bridge.class_key():
+                return go(request, "/admin", "Save the SynovAI class key first. Publish mode needs it.")
+            if confirm != "1":
+                return go(request, "/admin", "Tick the box to confirm that runs will be real before publishing.")
+        old = bridge.mode
+        bridge.set_mode(mode)
+        store.audit(actor, "set_mode", f"{MODE_LABELS[old]} → {MODE_LABELS[mode]}")
+        if mode == "live":
+            msg = "Publish mode is on. New submissions go to the real SynovAI."
+            if settings.sso_mode == "dev":
+                msg += (" Sign-in is still the test sign-in, so only admins and the invited emails below can "
+                        "sign in until Huntington SSO is set up.")
+        else:
+            msg = "Test mode is on. New submissions are simulated. Real runs already sent are still tracked."
+        return go(request, "/admin", msg)
+
+    @app.post("/admin/synovai-key")
+    async def save_key(request: Request, csrf: str = Form(""), key: str = Form("")):
+        actor = admin_post(request, csrf)
+        key = key.strip()
+        if key.lower().startswith("bearer "):
+            key = key[7:].strip()
+        if settings.synovai_class_key:
+            return go(request, "/admin", "The key is set in the server's environment (SYNOVAI_CLASS_KEY), which "
+                                         "always wins. Change it there, or remove it there to use the panel.")
+        if not KEY_RE.match(key):
+            return go(request, "/admin", "That doesn't look like a SynovAI class key (one piece of text, no "
+                                         "spaces). Copy it again from SynovAI's WhatSyn tab.")
+        if not bridge.box:
+            return go(request, "/admin", "The server needs SESSION_SECRET (or KEY_ENCRYPTION_KEY) set before it "
+                                         "can store a key safely.")
+        replaced = bool(store.get_secret("synovai_class_key"))
+        bridge.save_key(key, actor)
+        store.audit(actor, "replace_key" if replaced else "save_key", f"SynovAI class key ending {key[-4:]}")
+        return go(request, "/admin", f"Key saved (ends in {key[-4:]}). Use Check key to confirm SynovAI accepts it.")
+
+    @app.post("/admin/synovai-key/clear")
+    async def clear_key(request: Request, csrf: str = Form("")):
+        actor = admin_post(request, csrf)
+        if not store.get_secret("synovai_class_key"):
+            return go(request, "/admin", "No key is saved in the panel.")
+        bridge.clear_key()
+        msg = "Key removed from the panel."
+        detail = "removed the panel's SynovAI class key"
+        if bridge.chosen_mode == "live" and not bridge.class_key():
+            bridge.set_mode("mock")
+            msg += " The bridge is back in test mode, because publish mode needs a key."
+            detail += "; switched to test mode"
+        store.audit(actor, "clear_key", detail)
+        return go(request, "/admin", msg)
+
+    @app.post("/admin/synovai-key/check")
+    async def check_key(request: Request, csrf: str = Form("")):
+        """One GET /class/projects for the signed-in admin. Proves the key works, not that they're enrolled."""
+        actor = admin_post(request, csrf)
+        client = bridge.client_for("live")
+        if client is None:
+            return go(request, "/admin", "There's no key to check.")
+        if client.limiter.available() <= poller.RESERVE:
+            return go(request, "/admin", "SynovAI's shared limit is nearly used this minute. Try again shortly.")
+        try:
+            data = await client.get_projects(actor, max_wait=0)
+        except SynovAIError as exc:
+            if exc.code in KEY_OK_CODES:
+                ok, msg = True, "SynovAI accepted the key."
+            elif exc.code in KEY_BAD_CODES or exc.http_status in (401, 403):
+                ok, msg = False, f"SynovAI refused the key: {exc.message}"
+            else:
+                ok, msg = False, f"Couldn't check the key right now: {exc.message}"
+            store.audit(actor, "check_key", f"{'ok' if ok else 'failed'} ({exc.code})")
+            return go(request, "/admin", msg)
+        name = (data.get("class") or {}).get("name") or "the class"
+        store.audit(actor, "check_key", f"ok ({name})")
+        return go(request, "/admin", f"SynovAI accepted the key for {name}.")
+
+    @app.post("/admin/pilot")
+    async def edit_pilot(request: Request, csrf: str = Form(""), add: str = Form(""), remove: str = Form("")):
+        """Emails allowed to use the test sign-in in publish mode, before Huntington SSO is on."""
+        actor = admin_post(request, csrf)
+        pilots = auth.pilot_emails(app)
+        msg = "No changes."
+        added = [e.strip().lower() for e in re.split(r"[,\s;]+", add) if e.strip()]
+        bad = [e for e in added if not EMAIL_RE.match(e)]
+        if bad:
+            return go(request, "/admin", f"Not an email address: {bad[0]}")
+        new = [e for e in added if e not in pilots]
+        if new:
+            pilots.update(new)
+            store.audit(actor, "add_pilot", ", ".join(new)[:300])
+            msg = f"Invited {len(new)} email(s)."
+        remove = remove.strip().lower()
+        if remove and remove in pilots:
+            pilots.discard(remove)
+            store.audit(actor, "remove_pilot", remove)
+            msg = f"Removed {remove}."
+        store.set_setting("pilot_emails", ",".join(sorted(pilots)))
+        return go(request, "/admin", msg)
+
+    @app.post("/admin/poll-now")
+    async def poll_now(request: Request, csrf: str = Form("")):
+        actor = admin_post(request, csrf)
+        calls = await poller.poll_once(store, bridge, 0, 0)
+        store.audit(actor, "poll_now", f"{calls} SynovAI call(s)")
+        return go(request, "/admin", f"Checked SynovAI ({calls} call(s) used).")
+
+    # ------------------------------------------------------------ submissions
+    def filtered(status: str, group: str, q: str, flagged: str, student: str) -> list[dict]:
+        return store.search(status=status, group=group, q=q.strip(), email=student.strip().lower(),
+                            flagged=flagged == "1", include_hidden=False)
+
+    @app.get("/admin/submissions", response_class=HTMLResponse)
+    async def submissions(request: Request, status: str = "", group: str = "", q: str = "",
+                          flagged: str = "", student: str = ""):
+        require_admin(request)
+        subs = filtered(status, group, q, flagged, student)
+        qs = str(request.url.query)
+        return render(request, "admin/submissions.html", subs=subs, filters=FILTERS, groups=store.groups(),
+                      f=dict(status=status, group=group, q=q, flagged=flagged, student=student),
+                      csv_url="/admin/submissions.csv" + (f"?{qs}" if qs else ""), group_of=group_of)
+
+    @app.get("/admin/submissions.csv")
+    async def submissions_csv(request: Request, status: str = "", group: str = "", q: str = "",
+                              flagged: str = "", student: str = "", transcripts: str = "1"):
+        actor = require_admin(request)
+        subs = filtered(status, group, q, flagged, student)
+        cols = CSV_COLUMNS if transcripts == "1" else [c for c in CSV_COLUMNS if c != "transcript"]
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(cols)
+        for s in subs:
+            w.writerow([_csv_safe(s.get(c)) for c in cols])
+        store.audit(actor, "export_csv", f"{len(subs)} row(s)")
+        name = f"synbbaibridge-submissions-{now_iso()[:10]}.csv"
+        return Response(buf.getvalue(), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    @app.get("/admin/submissions/{sub_id}", response_class=HTMLResponse)
+    async def detail(request: Request, sub_id: int):
+        require_admin(request)
+        sub = get_sub(sub_id)
+        same = [s for s in store.search(q=sub["inchikey"] or "", include_hidden=True, limit=50)
+                if s["id"] != sub_id and s["inchikey"] == sub["inchikey"]] if sub["inchikey"] else []
+        precheck = {}
+        try:
+            precheck = json.loads(sub["precheck"] or "{}")
+        except ValueError:
+            pass
+        return render(request, "admin/detail.html", sub=sub, svg=svg(sub), routes=explain.parse_result(sub.get("job_result")),
+                      turns=transcript_turns(sub["transcript"]),
+                      result=route_summary(sub.get("job_result")), same=same, msg=request.session.pop("flash", ""),
+                      precheck=json.dumps(precheck, indent=2), audit=store.audit_entries(50, sub_id=sub_id),
+                      warnings=[w for w in (sub["warnings"] or "").split("\n") if w],
+                      others=store.search(email=sub["sso_email"], include_hidden=True, limit=50),
+                      voidable=sub["status"] in VOIDABLE, group_of=group_of)
+
+    @app.post("/admin/submissions/{sub_id}/note")
+    async def save_note(request: Request, sub_id: int, csrf: str = Form(""), note: str = Form(""),
+                        flagged: str = Form("")):
+        actor = admin_post(request, csrf)
+        sub = get_sub(sub_id)
+        note = note.strip()[:5000]
+        flag = 1 if flagged == "1" else 0
+        if note != (sub["admin_note"] or "") or flag != sub["flagged"]:
+            store.update(sub_id, admin_note=note, flagged=flag)
+            store.audit(actor, "note", ("flagged; " if flag else "") + note[:200], sub_id)
+        return back(request, sub_id, "Saved.")
+
+    @app.post("/admin/submissions/{sub_id}/group")
+    async def set_group(request: Request, sub_id: int, csrf: str = Form(""), group: str = Form("")):
+        actor = admin_post(request, csrf)
+        sub = get_sub(sub_id)
+        group = " ".join(group.split())[:60]
+        if group and group != sub["bridge_group"]:
+            store.update(sub_id, bridge_group=group)
+            store.audit(actor, "set_group", f"{sub['bridge_group']!r} → {group!r}", sub_id)
+        return back(request, sub_id, "Group saved. This is the bridge's record only; SynovAI's group is set in SynovAI.")
+
+    @app.post("/admin/submissions/{sub_id}/refresh")
+    async def refresh(request: Request, sub_id: int, csrf: str = Form("")):
+        actor = admin_post(request, csrf)
+        sub = get_sub(sub_id)
+        if not sub["job_id"]:
+            return back(request, sub_id, "This submission has no SynovAI job to check.")
+        client = bridge.client_for(sub.get("run_mode"))
+        if client is None:
+            return back(request, sub_id, "This is a real SynovAI run, and the bridge has no SynovAI key right now.")
+        if client.limiter.available() <= poller.RESERVE:
+            return back(request, sub_id, "SynovAI's shared limit is nearly used this minute. Try again shortly.")
+        try:
+            job = await client.get_job(sub["job_id"], max_wait=0)
+        except SynovAIError as exc:
+            store.audit(actor, "refresh", f"error {exc.code}", sub_id)
+            return back(request, sub_id, f"SynovAI said: {exc.message}")
+        poller.apply_job(store, sub, job)
+        store.audit(actor, "refresh", f"job status {job.get('status')}", sub_id)
+        return back(request, sub_id, f"Checked: SynovAI says {job.get('status')}.")
+
+    @app.post("/admin/submissions/{sub_id}/link-job")
+    async def link_job(request: Request, sub_id: int, csrf: str = Form(""), job_id: str = Form("")):
+        """For 'unclear whether it was sent': attach the job ID found in SynovAI so the poller tracks it."""
+        actor = admin_post(request, csrf)
+        sub = get_sub(sub_id)
+        job_id = job_id.strip().rsplit("/", 1)[-1]  # accept a pasted task URL too
+        if sub["status"] != "submit_unknown":
+            return back(request, sub_id, "Only submissions marked 'unclear whether it was sent' can be linked.")
+        if not JOB_ID_RE.match(job_id):
+            return back(request, sub_id, "That doesn't look like a SynovAI job ID.")
+        other = store.search(q=job_id, include_hidden=True, limit=5)
+        if any(o["job_id"] == job_id and o["id"] != sub_id for o in other):
+            return back(request, sub_id, "That job is already linked to another submission.")
+        store.update(sub_id, job_id=job_id, status="running", error_code=None, error_text=None,
+                     submitted_at=sub["submitted_at"] or now_iso(), last_job_poll=None)
+        store.audit(actor, "link_job", job_id, sub_id)
+        return back(request, sub_id, "Linked. The bridge will check this job within a minute.")
+
+    @app.post("/admin/submissions/{sub_id}/void")
+    async def void(request: Request, sub_id: int, csrf: str = Form(""), reason: str = Form("")):
+        actor = admin_post(request, csrf)
+        sub = get_sub(sub_id)
+        if sub["status"] not in VOIDABLE:
+            return back(request, sub_id, "Only drafts, refused, failed or unclear submissions can be voided.")
+        reason = " ".join(reason.split())[:300]
+        store.update(sub_id, status="void", error_text=reason or sub["error_text"], finished_at=now_iso())
+        store.audit(actor, "void", f"was {sub['status']}" + (f"; {reason}" if reason else ""), sub_id)
+        return back(request, sub_id, "Voided. The student can paste a new block.")
+
+    # ------------------------------------------------------------ students & audit
+    @app.get("/admin/students", response_class=HTMLResponse)
+    async def students(request: Request):
+        require_admin(request)
+        return render(request, "admin/students.html", students=store.student_summary())
+
+    @app.get("/admin/audit", response_class=HTMLResponse)
+    async def audit_page(request: Request):
+        require_admin(request)
+        return render(request, "admin/audit.html", entries=store.audit_entries(1000))
+
+
+def _csv_safe(v) -> str:
+    """Stop spreadsheet apps from running a cell as a formula (CSV injection)."""
+    if v is None:
+        return ""
+    s = str(v)
+    return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s

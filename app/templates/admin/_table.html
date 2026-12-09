@@ -1,0 +1,15 @@
+<div class="scroll"><table class="list">
+<tr><th>#</th><th>Student</th><th>Group</th><th>Molecule</th><th>Steps</th><th>Name check</th><th>Status</th><th>Created</th></tr>
+{% for s in rows %}
+<tr>
+  <td><a href="/admin/submissions/{{ s.id }}">{{ s.id }}</a>{% if s.flagged %} <span class="flag" title="Flagged">⚑</span>{% endif %}</td>
+  <td><a href="/admin/submissions?student={{ s.sso_email | urlencode }}">{{ s.sso_email }}</a></td>
+  <td>{{ group_of(s) }}</td>
+  <td><a href="/admin/submissions/{{ s.id }}">{{ s.molecule_name }}</a>{% if mode == 'live' and (s.run_mode or 'mock') == 'mock' %} <span class="pill" title="Made in test mode">test</span>{% endif %}</td>
+  <td>{{ s.route_steps }}</td>
+  <td>{% if s.name_check == 'match' %}<span class="pill done">match</span>{% elif s.name_check %}<span class="pill queued">{{ s.name_check }}</span>{% endif %}</td>
+  <td><span class="pill {{ s.status }}">{{ labels[s.status] }}{% if s.status == 'queued' and s.queue_position %} #{{ s.queue_position }}{% endif %}</span></td>
+  <td class="muted">{{ (s.submitted_at or s.created_at)[:16] | replace('T', ' ') }}</td>
+</tr>
+{% else %}<tr><td colspan="8" class="muted">{{ empty or 'Nothing here.' }}</td></tr>{% endfor %}
+</table></div>

@@ -1,0 +1,37 @@
+```
+=== SYNBBAIBRIDGE SUBMISSION v1 ===
+STUDENT_EMAIL: doej@huntington.edu
+GROUP: Group 1
+MOLECULE_NAME: 1-(2,4,6-trimethylphenyl)-1-phenylmethanol
+SMILES: OC(c1ccccc1)c1c(C)cc(C)cc1C
+ROUTE_STEPS: 3
+RATIONALE: A sterically hindered diaryl carbinol built on a mesitylene scaffold (a known high-octane aromatic), showcasing electrophilic aromatic bromination followed by Grignard formation and addition to benzaldehyde across a 3-step multi-week sequence.
+=== TRANSCRIPT START ===
+STUDENT: Hi
+BOT: Hi! I'll help you pick a target molecule for your 6–8 week synthesis project. To start, what area of chemistry interests you most: medicines, materials, fragrances, dyes, or something else?
+STUDENT: I like gasoline diesel
+BOT: Hi! I'll help you pick a target molecule for your 6–8 week synthesis project. To start, what area of chemistry interests you most: medicines, materials, fragrances, dyes, or something else?
+That said — "gasoline and diesel" are fuel mixtures rather than single target molecules, so they won't work as a synthesis project. But I can work with what might be behind that interest. A few directions it could point to:
+- Fuel additives / octane boosters (small aromatics, ethers like MTBE-style compounds)
+- Biodiesel-style chemistry (fatty acid methyl esters via transesterification)
+Which of those sparks something for you — or is it more the "energy / combustion / hydrocarbons" angle that drew you in?
+STUDENT: octane booster
+BOT: Nice — octane boosters are a fun space.
+Route sketch (3 steps):
+1. Mesitylene → 2-bromomesitylene via bromination with Br2 and catalytic FeBr3 in dichloromethane.
+2. 2-bromomesitylene → mesitylmagnesium bromide via Mg turnings and I2 activator in anhydrous diethyl ether.
+3. Mesitylmagnesium bromide + benzaldehyde → 1-(2,4,6-trimethylphenyl)-1-phenylmethanol in anhydrous diethyl ether, then aqueous NH4Cl workup.
+Hazard note: Br2 is corrosive and toxic by inhalation — gloves, goggles, fume hood, dedicated waste. Dr. Baker will review this for safety.
+STUDENT: Lets do it
+BOT: Great choice — let me just confirm we're locked in before you submit.
+When you're ready, type SUBMIT and I'll create your submission block for SynBBAIbridge.
+STUDENT: SUBMIT
+BOT: Before I generate the submission block, I need to confirm your Huntington email.
+Based on your name (Jane Doe), it should be: doej@huntington.edu
+Is this your Huntington email? If not, please type the correct one.
+=== END SUBMISSION ===
+```
+
+Press the Copy response button below, then open [SynBBAIbridge](https://synbbaibridge-production.up.railway.app/submit) and paste it in.
+
+If you want to view your molecule, open [MolView](https://molview.org/?smiles=OC%28c1ccccc1%29c1c%28C%29cc%28C%29cc1C) here.

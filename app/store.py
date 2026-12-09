@@ -1,0 +1,278 @@
+"""SQLite storage for submissions."""
+from __future__ import annotations
+
+import sqlite3
+import threading
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS submissions (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    sso_email       TEXT NOT NULL,
+    block_email     TEXT NOT NULL,
+    block_group     TEXT NOT NULL,
+    synovai_group   TEXT,
+    molecule_name   TEXT NOT NULL,
+    smiles          TEXT NOT NULL,
+    canonical_smiles TEXT,
+    inchikey        TEXT,
+    formula         TEXT,
+    name_check      TEXT,
+    route_steps     INTEGER NOT NULL,
+    rationale       TEXT NOT NULL,
+    transcript      TEXT NOT NULL,
+    raw_block       TEXT NOT NULL,
+    warnings        TEXT NOT NULL DEFAULT '',
+    precheck        TEXT,                   -- JSON from GET /class/projects at paste time
+    class_project   TEXT,
+    project_title   TEXT,
+    status          TEXT NOT NULL,          -- draft|submitting|queued|running|done|failed|refused|submit_unknown|approved|cancelled|void
+    queue_position  INTEGER,
+    job_id          TEXT UNIQUE,
+    view_url        TEXT,
+    project_url     TEXT,
+    error_code      TEXT,
+    error_text      TEXT,
+    created_at      TEXT NOT NULL,
+    submitted_at    TEXT,
+    finished_at     TEXT,
+    approved_at     TEXT,
+    last_job_poll   REAL,
+    last_approval_check REAL
+);
+CREATE INDEX IF NOT EXISTS ix_sub_email ON submissions(sso_email);
+CREATE INDEX IF NOT EXISTS ix_sub_status ON submissions(status);
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+-- Encrypted values (the SynovAI class key pasted in the panel). Kept apart from settings so the
+-- ciphertext is never handed to page templates.
+CREATE TABLE IF NOT EXISTS secrets (
+    name    TEXT PRIMARY KEY,
+    value   TEXT NOT NULL,
+    set_at  TEXT NOT NULL,
+    set_by  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS audit_log (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    at      TEXT NOT NULL,
+    actor   TEXT NOT NULL,
+    action  TEXT NOT NULL,
+    sub_id  INTEGER,
+    detail  TEXT NOT NULL DEFAULT ''
+);
+"""
+
+# Columns added after the first release. Added on start-up if an older database lacks them.
+MIGRATIONS = {
+    "bridge_group": "TEXT",       # the submitting group set in the control panel when the block was pasted
+    "admin_note": "TEXT",         # free-text note from the instructor
+    "flagged": "INTEGER NOT NULL DEFAULT 0",
+    "job_result": "TEXT",         # JSON 'result' from GET /jobs when the run succeeded
+    "run_mode": "TEXT",           # mock | live: the bridge's mode when the block was pasted (NULL = mock)
+}
+
+DEFAULT_SETTINGS = {
+    "current_group": "Group 1",
+    "submissions_open": "1",
+    "closed_message": "Submissions are paused right now. Please check back later.",
+    "group_mismatch": "warn",     # warn | block: SynovAI's group differs from current_group
+    "extra_admins": "",           # comma-separated emails added from the panel
+    "synovai_mode": "",           # mock | live, set in the panel; "" = use SYNOVAI_MODE
+    "mode_changed_at": "",
+    "pilot_emails": "",           # publish mode + test sign-in: who may sign in (besides admins)
+}
+
+# Filter shortcuts in the control panel.
+STATUS_GROUPS = {
+    "active": ("submitting", "queued", "running"),
+    "attention": ("submit_unknown", "failed"),
+    "finished": ("done", "approved"),
+}
+
+ACTIVE_JOB = ("queued", "running")
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class Store:
+    def __init__(self, path: str):
+        self._conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        self._conn.row_factory = sqlite3.Row
+        self._lock = threading.Lock()
+        with self._lock:
+            if path != ":memory:":
+                self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.executescript(SCHEMA)
+            have = {r[1] for r in self._conn.execute("PRAGMA table_info(submissions)")}
+            for col, decl in MIGRATIONS.items():
+                if col not in have:
+                    self._conn.execute(f"ALTER TABLE submissions ADD COLUMN {col} {decl}")
+
+    def _exec(self, sql: str, args: tuple = ()) -> sqlite3.Cursor:
+        with self._lock:
+            return self._conn.execute(sql, args)
+
+    def create_draft(self, **fields: Any) -> int:
+        fields.setdefault("status", "draft")
+        fields.setdefault("created_at", now_iso())
+        cols = ", ".join(fields)
+        qs = ", ".join("?" for _ in fields)
+        return self._exec(f"INSERT INTO submissions ({cols}) VALUES ({qs})", tuple(fields.values())).lastrowid
+
+    def get(self, sub_id: int) -> Optional[dict]:
+        row = self._exec("SELECT * FROM submissions WHERE id=?", (sub_id,)).fetchone()
+        return dict(row) if row else None
+
+    def update(self, sub_id: int, **fields: Any) -> None:
+        if not fields:
+            return
+        sets = ", ".join(f"{k}=?" for k in fields)
+        self._exec(f"UPDATE submissions SET {sets} WHERE id=?", (*fields.values(), sub_id))
+
+    def claim_for_submit(self, sub_id: int) -> bool:
+        """Atomically move draft -> submitting so a double click can't send two runs."""
+        return self._exec("UPDATE submissions SET status='submitting' WHERE id=? AND status='draft'",
+                          (sub_id,)).rowcount == 1
+
+    def for_email(self, email: str) -> list[dict]:
+        rows = self._exec("SELECT * FROM submissions WHERE sso_email=? AND status!='cancelled' "
+                          "ORDER BY id DESC", (email,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def all(self, limit: int = 500) -> list[dict]:
+        rows = self._exec("SELECT * FROM submissions WHERE status NOT IN ('draft','cancelled') "
+                          "ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def due_job_polls(self, before: float) -> list[dict]:
+        rows = self._exec(
+            "SELECT * FROM submissions WHERE status IN ('queued','running') AND job_id IS NOT NULL "
+            "AND (last_job_poll IS NULL OR last_job_poll < ?) ORDER BY COALESCE(last_job_poll, 0)",
+            (before,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def due_approval_checks(self, before: float) -> list[dict]:
+        """One row per student whose finished run is awaiting approval."""
+        rows = self._exec(
+            "SELECT * FROM submissions WHERE status='done' "
+            "AND (last_approval_check IS NULL OR last_approval_check < ?) "
+            "GROUP BY sso_email, COALESCE(run_mode, 'mock') ORDER BY COALESCE(last_approval_check, 0)", (before,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def mark_approval_checked(self, email: str, ts: float, run_mode: str = "mock") -> None:
+        self._exec("UPDATE submissions SET last_approval_check=? WHERE sso_email=? AND status='done' "
+                   "AND COALESCE(run_mode, 'mock')=?", (ts, email, run_mode))
+
+    def approve_project(self, email: str, class_project: str, run_mode: str = "mock") -> int:
+        return self._exec(
+            "UPDATE submissions SET status='approved', approved_at=? "
+            "WHERE sso_email=? AND class_project=? AND status='done' AND COALESCE(run_mode, 'mock')=?",
+            (now_iso(), email, class_project, run_mode)).rowcount
+
+    # ------------------------------------------------------------ settings
+    def get_settings(self) -> dict[str, str]:
+        vals = dict(DEFAULT_SETTINGS)
+        vals.update({r["key"]: r["value"] for r in self._exec("SELECT key, value FROM settings").fetchall()})
+        return vals
+
+    def setting(self, key: str) -> str:
+        row = self._exec("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else DEFAULT_SETTINGS[key]
+
+    def set_setting(self, key: str, value: str) -> None:
+        if key not in DEFAULT_SETTINGS:
+            raise KeyError(key)
+        self._exec("INSERT INTO settings (key, value) VALUES (?, ?) "
+                   "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
+
+    # ------------------------------------------------------------ secrets (already encrypted)
+    def get_secret(self, name: str) -> Optional[dict]:
+        row = self._exec("SELECT * FROM secrets WHERE name=?", (name,)).fetchone()
+        return dict(row) if row else None
+
+    def set_secret(self, name: str, value: str, actor: str) -> None:
+        self._exec("INSERT INTO secrets (name, value, set_at, set_by) VALUES (?, ?, ?, ?) "
+                   "ON CONFLICT(name) DO UPDATE SET value=excluded.value, set_at=excluded.set_at, "
+                   "set_by=excluded.set_by", (name, value, now_iso(), actor))
+
+    def delete_secret(self, name: str) -> None:
+        self._exec("DELETE FROM secrets WHERE name=?", (name,))
+
+    def count_active(self, run_mode: str) -> int:
+        return self._exec("SELECT COUNT(*) FROM submissions WHERE status IN ('submitting','queued','running') "
+                          "AND COALESCE(run_mode, 'mock')=?", (run_mode,)).fetchone()[0]
+
+    # ------------------------------------------------------------ audit log
+    def audit(self, actor: str, action: str, detail: str = "", sub_id: Optional[int] = None) -> None:
+        self._exec("INSERT INTO audit_log (at, actor, action, sub_id, detail) VALUES (?, ?, ?, ?, ?)",
+                   (now_iso(), actor, action, sub_id, detail))
+
+    def audit_entries(self, limit: int = 200, sub_id: Optional[int] = None) -> list[dict]:
+        if sub_id is None:
+            rows = self._exec("SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        else:
+            rows = self._exec("SELECT * FROM audit_log WHERE sub_id=? ORDER BY id DESC LIMIT ?",
+                              (sub_id, limit)).fetchall()
+        return [dict(r) for r in rows]
+
+    # ------------------------------------------------------------ control panel queries
+    def search(self, *, status: str = "", group: str = "", q: str = "", email: str = "",
+               include_hidden: bool = False, flagged: bool = False, limit: int = 1000) -> list[dict]:
+        where, args = [], []
+        if status in STATUS_GROUPS:
+            where.append(f"status IN ({','.join('?' * len(STATUS_GROUPS[status]))})")
+            args += STATUS_GROUPS[status]
+        elif status:
+            where.append("status=?")
+            args.append(status)
+        elif not include_hidden:
+            where.append("status NOT IN ('draft','cancelled')")
+        if group:
+            where.append("COALESCE(NULLIF(synovai_group,''), NULLIF(bridge_group,''), block_group)=?")
+            args.append(group)
+        if email:
+            where.append("sso_email=?")
+            args.append(email)
+        if flagged:
+            where.append("flagged=1")
+        if q:
+            like = f"%{q.lower()}%"
+            where.append("(LOWER(sso_email) LIKE ? OR LOWER(molecule_name) LIKE ? OR LOWER(smiles) LIKE ? "
+                         "OR LOWER(COALESCE(canonical_smiles,'')) LIKE ? OR LOWER(COALESCE(inchikey,'')) LIKE ? "
+                         "OR LOWER(COALESCE(job_id,'')) LIKE ? OR CAST(id AS TEXT)=?)")
+            args += [like] * 6 + [q.strip().lstrip("#")]
+        sql = "SELECT * FROM submissions"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY id DESC LIMIT ?"
+        return [dict(r) for r in self._exec(sql, (*args, limit)).fetchall()]
+
+    def status_counts(self) -> dict[str, int]:
+        rows = self._exec("SELECT status, COUNT(*) AS n FROM submissions GROUP BY status").fetchall()
+        return {r["status"]: r["n"] for r in rows}
+
+    def groups(self) -> list[str]:
+        rows = self._exec(
+            "SELECT DISTINCT COALESCE(NULLIF(synovai_group,''), NULLIF(bridge_group,''), block_group) AS g "
+            "FROM submissions WHERE status NOT IN ('draft','cancelled') ORDER BY g").fetchall()
+        return [r["g"] for r in rows if r["g"]]
+
+    def student_summary(self) -> list[dict]:
+        rows = self._exec("""
+            SELECT sso_email,
+                   COALESCE(MAX(NULLIF(synovai_group,'')), MAX(NULLIF(bridge_group,''))) AS grp,
+                   SUM(CASE WHEN job_id IS NOT NULL THEN 1 ELSE 0 END) AS runs_sent,
+                   SUM(CASE WHEN status IN ('queued','running','submitting') THEN 1 ELSE 0 END) AS active,
+                   SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) AS done,
+                   SUM(CASE WHEN status='approved' THEN 1 ELSE 0 END) AS approved,
+                   SUM(CASE WHEN status IN ('failed','refused','submit_unknown') THEN 1 ELSE 0 END) AS problems,
+                   SUM(CASE WHEN status='draft' THEN 1 ELSE 0 END) AS drafts,
+                   MAX(created_at) AS last_activity
+            FROM submissions WHERE status!='cancelled'
+            GROUP BY sso_email ORDER BY sso_email""").fetchall()
+        return [dict(r) for r in rows]
