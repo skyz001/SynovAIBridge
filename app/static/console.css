@@ -671,6 +671,8 @@ button, .btn {
   font-family: var(--font-display);
   font-size: var(--text-sm);
   font-weight: 600;
+  line-height: 1.2;
+  min-height: 40px;
   letter-spacing: 0.01em;
   padding: 9px 16px;
   border-radius: var(--radius-xs);
@@ -771,6 +773,7 @@ select,
 textarea {
   font-family: var(--font-body);
   font-size: var(--text-base);
+  line-height: 1.25;
   padding: 9px 11px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-xs);
@@ -779,6 +782,14 @@ textarea {
   box-shadow: var(--shadow-inset);
   max-width: 100%;
   transition: border-color var(--dur-fast) var(--ease-detent), background var(--dur-fast) var(--ease-detent);
+}
+
+input[type="text"],
+input[type="email"],
+input[type="password"],
+input[type="search"],
+select {
+  min-height: 40px;
 }
 
 input[type="text"]:focus,
@@ -1104,6 +1115,10 @@ table.list tbody tr:hover {
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--ink-muted);
+}
+
+.filters .check-row {
+  min-height: 40px;
 }
 
 /* ---------------------------------------------------------------------------
