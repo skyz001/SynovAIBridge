@@ -46,6 +46,22 @@ class Submission:
     raw_block: str
 
 
+def allowed_domains(spec: str) -> list[str]:
+    return [d.strip().lower().lstrip("@") for d in (spec or "").split(",") if d.strip().lstrip("@")]
+
+
+def email_matches_domains(email: str, spec: str) -> bool:
+    doms = allowed_domains(spec)
+    return not doms or any(email.lower().endswith("@" + d) for d in doms)
+
+
+def format_domains(spec: str) -> str:
+    doms = ["@" + d for d in allowed_domains(spec)]
+    if len(doms) <= 1:
+        return doms[0] if doms else ""
+    return ", ".join(doms[:-1]) + " or " + doms[-1]
+
+
 def parse_block(text: str, email_domain: str = "") -> Submission:
     if len(text) > MAX_BLOCK_CHARS:
         raise ParseError(["The pasted text is too long. Paste only the submission block."])
@@ -132,8 +148,8 @@ def parse_block(text: str, email_domain: str = "") -> Submission:
     if email:
         if not EMAIL_RE.match(email):
             errors.append(f"STUDENT_EMAIL '{_short(email)}' doesn't look like an email address.")
-        elif email_domain and not email.lower().endswith("@" + email_domain.lower()):
-            errors.append(f"STUDENT_EMAIL must be your @{email_domain} address.")
+        elif email_domain and not email_matches_domains(email, email_domain):
+            errors.append(f"STUDENT_EMAIL must be your {format_domains(email_domain)} address.")
 
     name = values.get("MOLECULE_NAME", "")
     if len(name) > MAX_NAME:

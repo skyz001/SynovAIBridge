@@ -19,7 +19,7 @@ from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from . import auth, explain, poller
-from .parse import EMAIL_RE
+from .parse import EMAIL_RE, email_matches_domains, format_domains
 from .store import STATUS_GROUPS, Store, now_iso
 from .mode import MODE_LABELS, Bridge
 from .synovai import RUN_TOOLS, TOOL_LABELS, SynovAIError
@@ -634,10 +634,10 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         domain = settings.student_email_domain
         fixed, extra = auth.admin_emails(app)
         if domain:
-            wrong_dom = [e for e in seen if not e.endswith("@" + domain) and e not in (fixed | extra)]
+            wrong_dom = [e for e in seen if not email_matches_domains(e, domain) and e not in (fixed | extra)]
             if wrong_dom:
                 resp = render(request, "admin/codes.html", 400, codes=store.list_access_codes(), generated=[],
-                              error=f"Email must end with @{domain}: {wrong_dom[0]}", msg="")
+                              error=f"Email must end with {format_domains(domain)}: {wrong_dom[0]}", msg="")
                 resp.headers["Cache-Control"] = "no-store"
                 return resp
         generated: list[tuple[str, str]] = []

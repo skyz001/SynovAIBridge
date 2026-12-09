@@ -113,7 +113,9 @@ class EntraClient:
             "prompt": "select_account",
         }
         if self.cfg.allowed_domain:
-            params["domain_hint"] = self.cfg.allowed_domain
+            first_dom = self.cfg.allowed_domain.split(",")[0].strip().lstrip("@")
+            if first_dom:
+                params["domain_hint"] = first_dom
         return f"{self.cfg.authorize_url}?{urlencode(params)}"
 
     # ---------------------------------------------------------------- step 2
@@ -217,9 +219,10 @@ class EntraClient:
         else:
             raise SSOError("Your Microsoft account didn't share an email address. Tell your instructor.",
                            f"no email claim; claims present: {sorted(claims)}")
-        domain = self.cfg.allowed_domain
-        if domain and not value.endswith("@" + domain):
-            raise SSOError(f"Please sign in with your @{domain} account.", f"wrong domain: {value}")
+        doms = [d.strip().lower().lstrip("@") for d in (self.cfg.allowed_domain or "").split(",") if d.strip().lstrip("@")]
+        if doms and not any(value.endswith("@" + d) for d in doms):
+            allowed_txt = ", ".join("@" + d for d in doms)
+            raise SSOError(f"Please sign in with your {allowed_txt} account.", f"wrong domain: {value}")
         return value
 
     def logout_redirect(self, post_logout_uri: str) -> str:

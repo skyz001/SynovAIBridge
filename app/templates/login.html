@@ -24,7 +24,7 @@
       <div><span>ENVIRONMENT</span><strong>{{ 'SIMULATED' if mode == 'mock' else 'LIVE SYNOVAI' }}</strong></div>
       <div><span>RUN METHOD</span><strong>{{ tool_labels.get(panel.run_tool, panel.run_tool) | upper }}</strong></div>
       <div><span>AUTH</span><strong>{% if settings.sso_mode == 'oidc' %}HUNTINGTON SSO{% elif settings.sso_mode == 'codes' %}ACCESS CODES{% else %}TEST SIGN-IN{% endif %}</strong></div>
-      {% if settings.student_email_domain %}<div><span>DOMAIN</span><strong>@{{ settings.student_email_domain }}</strong></div>{% endif %}
+      {% if settings.student_email_domain %}<div><span>DOMAIN</span><strong>{{ settings.student_email_domain }}</strong></div>{% endif %}
     </div>
   </aside>
   <section class="auth-main">
@@ -47,7 +47,7 @@
         <button>Sign in</button>
       </form>
     {% elif settings.sso_mode == 'codes' %}
-      <p class="muted small">Enter your {% if settings.student_email_domain %}<strong>@{{ settings.student_email_domain }}</strong> {% endif %}email and the personal access code issued by your instructor.</p>
+      <p class="muted small">Enter your email and the personal access code issued by your instructor.</p>
       <form method="post" action="/login">
         <div class="field">
           <label class="field-label" for="login-email">Email address</label>
