@@ -15,14 +15,14 @@ from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-_INFO = b"synbbaibridge synovai-class-key v1"
+_INFO = b"synovaibridge synovai-class-key v1"
 
 
 class SecretBox:
     def __init__(self, secret: str):
         if not secret:
             raise ValueError("no secret to derive the encryption key from")
-        raw = HKDF(algorithm=hashes.SHA256(), length=32, salt=b"synbbaibridge", info=_INFO).derive(secret.encode())
+        raw = HKDF(algorithm=hashes.SHA256(), length=32, salt=b"synovaibridge", info=_INFO).derive(secret.encode())
         self._f = Fernet(base64.urlsafe_b64encode(raw))
 
     def encrypt(self, plain: str) -> str:

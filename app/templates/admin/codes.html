@@ -1,6 +1,6 @@
 {% extends "admin/_base.html" %}
 {% set page = 'codes' %}
-{% block title %}Access codes · SynBBAIbridge{% endblock %}
+{% block title %}Access codes · SynovAIBridge{% endblock %}
 {% block admin_body %}
 <div class="page-head">
   <div>
@@ -42,7 +42,7 @@ function getGeneratedRows(){return Array.from(document.querySelectorAll("#genera
 function downloadCodesCsv(){
   var lines=["email,access_code"].concat(getGeneratedRows().map(function(r){return r.join(",");}));
   var blob=new Blob([lines.join("\n")+"\n"],{type:"text/csv;charset=utf-8"});
-  var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="synbbaibridge-access-codes.csv";a.click();
+  var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="synovaibridge-access-codes.csv";a.click();
 }
 function copyCodesTable(btn){
   var text=getGeneratedRows().map(function(r){return r[0]+"\t"+r[1];}).join("\n");

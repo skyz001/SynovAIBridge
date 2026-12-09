@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Status · SynBBAIbridge{% endblock %}
+{% block title %}Status · SynovAIBridge{% endblock %}
 {% block head %}{% if sub.status in ('queued','running','submitting') or (sub.status == 'done' and not (routes and routes.routes)) %}<meta http-equiv="refresh" content="30">{% endif %}{% endblock %}
 {% block body %}
 <div class="page-head">

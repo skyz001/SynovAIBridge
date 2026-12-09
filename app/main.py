@@ -1,4 +1,4 @@
-"""SynBBAIbridge web app: sign in -> paste -> check -> confirm -> submit -> status."""
+"""SynovAIBridge web app: sign in -> paste -> check -> confirm -> submit -> status."""
 from __future__ import annotations
 
 import asyncio
@@ -26,7 +26,7 @@ from .parse import ParseError, parse_block
 from .store import Store, now_iso
 from .synovai import RUN_TOOLS, TOOL_LABELS, MockBackend, SynovAIError
 
-log = logging.getLogger("synbbaibridge")
+log = logging.getLogger("synovaibridge")
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 TEMPLATES.env.filters["chemname"] = lambda smi: explain.name_of(smi or "") or explain.formula_of(smi or "")
 TEMPLATES.env.filters["molview_url"] = lambda smi: "https://molview.org/?smiles=" + quote(smi or "", safe="")
@@ -88,7 +88,7 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
         if start_poller:
             task = asyncio.create_task(poller.run_forever(store, bridge, settings.poll_job_seconds,
                                                           settings.approval_check_seconds, status=poller_status))
-        log.info("SynBBAIbridge started: mode=%s, sign-in=%s", bridge.mode, settings.sso_mode)
+        log.info("SynovAIBridge started: mode=%s, sign-in=%s", bridge.mode, settings.sso_mode)
         if bridge.live_blocked:
             log.warning("Publish mode is chosen but there is no usable SynovAI key; running in test mode")
         yield
@@ -98,7 +98,7 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
         if entra:
             await entra.aclose()
 
-    app = FastAPI(title="SynBBAIbridge", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="SynovAIBridge", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
     app.add_middleware(SessionMiddleware, secret_key=settings.session_secret, same_site="lax",
                        https_only=settings.public or settings.synovai_mode == "live", max_age=8 * 3600)

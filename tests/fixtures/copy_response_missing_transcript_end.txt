@@ -1,5 +1,5 @@
 ```
-=== SYNBBAIBRIDGE SUBMISSION v1 ===
+=== SYNOVAIBRIDGE SUBMISSION v1 ===
 STUDENT_EMAIL: doej@huntington.edu
 GROUP: Group 1
 MOLECULE_NAME: 1-(2,4,6-trimethylphenyl)-1-phenylmethanol
@@ -24,7 +24,7 @@ Route sketch (3 steps):
 Hazard note: Br2 is corrosive and toxic by inhalation — gloves, goggles, fume hood, dedicated waste. Dr. Baker will review this for safety.
 STUDENT: Lets do it
 BOT: Great choice — let me just confirm we're locked in before you submit.
-When you're ready, type SUBMIT and I'll create your submission block for SynBBAIbridge.
+When you're ready, type SUBMIT and I'll create your submission block for SynovAIBridge.
 STUDENT: SUBMIT
 BOT: Before I generate the submission block, I need to confirm your Huntington email.
 Based on your name (Jane Doe), it should be: doej@huntington.edu
@@ -32,6 +32,6 @@ Is this your Huntington email? If not, please type the correct one.
 === END SUBMISSION ===
 ```
 
-Press the Copy response button below, then open [SynBBAIbridge](https://synbbaibridge-production.up.railway.app/submit) and paste it in.
+Press the Copy response button below, then open [SynovAIBridge](https://synovaibridge-production.up.railway.app/submit) and paste it in.
 
 If you want to view your molecule, open [MolView](https://molview.org/?smiles=OC%28c1ccccc1%29c1c%28C%29cc%28C%29cc1C) here.

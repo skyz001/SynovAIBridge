@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 SUPPORTED_VERSION = 1
 
-HEADER_RE = re.compile(r"^=+\s*SYNBBAIBRIDGE\s+SUBMISSION\s+v(\d+)\s*=+$", re.I)
+HEADER_RE = re.compile(r"^=+\s*SYNOVAIBRIDGE\s+SUBMISSION\s+v(\d+)\s*=+$", re.I)
 END_RE = re.compile(r"^=+\s*END\s+SUBMISSION\s*=+$", re.I)
 TSTART_RE = re.compile(r"^=+\s*TRANSCRIPT\s+START\s*=+$", re.I)
 TEND_RE = re.compile(r"^=+\s*TRANSCRIPT\s+END\s*=+$", re.I)
@@ -57,7 +57,7 @@ def parse_block(text: str, email_domain: str = "") -> Submission:
     headers = [i for i, ln in enumerate(lines) if HEADER_RE.match(ln)]
     if not headers:
         raise ParseError([
-            "Couldn't find the line '=== SYNBBAIBRIDGE SUBMISSION v1 ==='. "
+            "Couldn't find the line '=== SYNOVAIBRIDGE SUBMISSION v1 ==='. "
             "Copy the whole block the bot printed, from the first === line to the last."
         ])
     if len(headers) > 1:

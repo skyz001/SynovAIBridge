@@ -1,4 +1,4 @@
-# SynBBAIbridge server (test build)
+# SynovAIBridge server (test build)
 
 FastAPI + RDKit + SQLite. Students sign in, paste the BoodleBox submission block, confirm, and the server submits a `super_sample` or `predict_route` run to SynovAI with the class key and tracks its status.
 

@@ -1,6 +1,6 @@
 {% extends "admin/_base.html" %}
 {% set page = 'subs' %}
-{% block title %}#{{ sub.id }} {{ sub.molecule_name }} · SynBBAIbridge{% endblock %}
+{% block title %}#{{ sub.id }} {{ sub.molecule_name }} · SynovAIBridge{% endblock %}
 {% block head %}{% if sub.status in ('queued','running','submitting') %}<meta http-equiv="refresh" content="60">{% endif %}{% endblock %}
 {% block admin_body %}
 <div class="page-head">

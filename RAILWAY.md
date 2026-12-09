@@ -13,7 +13,7 @@ Clone the GitHub repo (or download and unzip it). The repository root contains `
 ```bash
 npm i -g @railway/cli        # or: brew install railway
 railway login
-railway init                 # run from the repo root; name the project e.g. synbbaibridge-test
+railway init                 # run from the repo root; name the project e.g. synovaibridge-test
 railway up                   # uploads this folder and builds it
 ```
 

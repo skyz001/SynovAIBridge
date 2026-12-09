@@ -26,7 +26,7 @@ def errs(text, domain=""):
 
 
 def test_missing_header():
-    assert "SYNBBAIBRIDGE SUBMISSION v1" in errs("SMILES: CCO")
+    assert "SYNOVAIBRIDGE SUBMISSION v1" in errs("SMILES: CCO")
 
 
 def test_wrong_version():

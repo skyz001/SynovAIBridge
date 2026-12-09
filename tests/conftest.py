@@ -19,7 +19,7 @@ def make_block(email="jdoe@huntington.edu", group="Group 1", name="procaine",
         "BOT: Procaine is a good fit.\nIt has an ester and an amine.")
     return (
         "Here is your block:\n```\n"
-        "=== SYNBBAIBRIDGE SUBMISSION v1 ===\n"
+        "=== SYNOVAIBRIDGE SUBMISSION v1 ===\n"
         f"STUDENT_EMAIL: {email}\n" + (f"GROUP: {group}\n" if group is not None else "") + f"MOLECULE_NAME: {name}\nSMILES: {smiles}\n"
         f"ROUTE_STEPS: {steps}\n{extra_fields}"
         "RATIONALE: Local anesthetic with an ester and amine; short route.\n"

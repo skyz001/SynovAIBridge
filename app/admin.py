@@ -343,7 +343,7 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         actor = require_admin(request)
         raw = store.backup_bytes()
         store.audit(actor, "export_db", f"{len(raw)} bytes")
-        name = f"synbbaibridge-backup-{now_iso()[:10]}.db"
+        name = f"synovaibridge-backup-{now_iso()[:10]}.db"
         return Response(raw, media_type="application/x-sqlite3", headers={
             "Content-Disposition": f'attachment; filename="{name}"',
             "Cache-Control": "no-store",
@@ -394,7 +394,7 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         for s in subs:
             w.writerow([_csv_safe(s.get(c)) for c in cols])
         store.audit(actor, "export_csv", f"{len(subs)} row(s)")
-        name = f"synbbaibridge-submissions-{now_iso()[:10]}.csv"
+        name = f"synovaibridge-submissions-{now_iso()[:10]}.csv"
         return Response(buf.getvalue(), media_type="text/csv; charset=utf-8",
                         headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
