@@ -1,32 +1,47 @@
-{% extends "base.html" %}
+{% extends "admin/_base.html" %}
 {% set page = 'subs' %}
 {% block title %}Submissions · SynBBAIbridge{% endblock %}
-{% block main_class %}wide{% endblock %}
-{% block body %}
-<h1>Submissions</h1>
-{% include "admin/_nav.html" %}
-<div class="card">
+{% block admin_body %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow"><span class="eyebrow-num">02</span> SUBMISSION LEDGER</p>
+    <h1>Submissions</h1>
+  </div>
+  <a class="btn" href="{{ csv_url }}">Download CSV</a>
+</div>
+
+<section class="panel">
   <form method="get" action="/admin/submissions" class="filters">
-    <label>Search<br><input type="search" name="q" value="{{ f.q }}" placeholder="email, molecule, SMILES, #id, job ID"></label>
-    <label>Status<br><select name="status">
-      {% for v, t in filters %}<option value="{{ v }}" {% if f.status == v %}selected{% endif %}>{{ t }}</option>{% endfor %}
-      <optgroup label="Exact status">{% for k, t in labels.items() %}<option value="{{ k }}" {% if f.status == k %}selected{% endif %}>{{ t }}</option>{% endfor %}</optgroup>
-    </select></label>
-    <label>Group<br><select name="group"><option value="">All groups</option>
-      {% for g in groups %}<option {% if f.group == g %}selected{% endif %}>{{ g }}</option>{% endfor %}</select></label>
-    <label><input type="checkbox" name="flagged" value="1" {% if f.flagged == '1' %}checked{% endif %}> Flagged only</label>
-    <label><input type="checkbox" name="hide_test" value="1" {% if f.hide_test == '1' %}checked{% endif %}> Hide test runs</label>
+    <div>
+      <label class="field-label" for="sub-q">Search</label>
+      <input id="sub-q" type="search" name="q" value="{{ f.q }}" placeholder="email, molecule, SMILES, #id, job ID">
+    </div>
+    <div>
+      <label class="field-label" for="sub-status">Status</label>
+      <select id="sub-status" name="status">
+        {% for v, t in filters %}<option value="{{ v }}" {% if f.status == v %}selected{% endif %}>{{ t }}</option>{% endfor %}
+        <optgroup label="Exact status">{% for k, t in labels.items() %}<option value="{{ k }}" {% if f.status == k %}selected{% endif %}>{{ t }}</option>{% endfor %}</optgroup>
+      </select>
+    </div>
+    <div>
+      <label class="field-label" for="sub-group">Group</label>
+      <select id="sub-group" name="group"><option value="">All groups</option>
+        {% for g in groups %}<option {% if f.group == g %}selected{% endif %}>{{ g }}</option>{% endfor %}</select>
+    </div>
+    <label class="check-row"><input type="checkbox" name="flagged" value="1" {% if f.flagged == '1' %}checked{% endif %}> Flagged only</label>
+    <label class="check-row"><input type="checkbox" name="hide_test" value="1" {% if f.hide_test == '1' %}checked{% endif %}> Hide test runs</label>
     {% if f.student %}<input type="hidden" name="student" value="{{ f.student }}">{% endif %}
     <button>Filter</button>
-    <a href="/admin/submissions">Clear</a>
+    <a class="btn secondary" href="/admin/submissions">Clear</a>
   </form>
-  {% if f.student %}<p>Showing only <strong>{{ f.student }}</strong> · <a href="/admin/submissions">show everyone</a></p>{% endif %}
-</div>
-<div class="card">
-  <div class="inline" style="justify-content:space-between;margin-bottom:8px">
-    <strong>{{ subs|length }} submission{{ '' if subs|length == 1 else 's' }}</strong>
-    <a class="btn" href="{{ csv_url }}">Download CSV</a>
+  {% if f.student %}<p class="small" style="margin-top:var(--space-3)">Filtered to <strong class="mono">{{ f.student }}</strong> · <a href="/admin/submissions">show everyone</a></p>{% endif %}
+</section>
+
+<section class="panel panel-flush">
+  <div style="padding:var(--space-3) var(--space-5);border-bottom:1px solid var(--border-hairline)" class="inline space-between">
+    <span class="mono small"><strong>{{ subs|length }}</strong> SUBMISSION{{ '' if subs|length == 1 else 'S' }}</span>
+    {% if f.hide_test == '1' %}<span class="pill">LIVE ONLY</span>{% endif %}
   </div>
   {% with rows=subs, empty='No submissions match.' %}{% include "admin/_table.html" %}{% endwith %}
-</div>
+</section>
 {% endblock %}

@@ -1,8 +1,16 @@
-<nav class="nav">
-  <a href="/admin" class="{% if page == 'dash' %}on{% endif %}">Overview</a>
-  <a href="/admin/submissions" class="{% if page == 'subs' %}on{% endif %}">Submissions</a>
-  <a href="/admin/students" class="{% if page == 'students' %}on{% endif %}">Students</a>
-  <a href="/admin/codes" class="{% if page == 'codes' %}on{% endif %}">Access codes</a>
-  <a href="/admin/audit" class="{% if page == 'audit' %}on{% endif %}">Activity log</a>
-</nav>
-{% if msg %}<div class="msg ok">{{ msg }}</div>{% endif %}
+<aside class="rail" aria-label="Instructor console navigation">
+  <p class="rail-title">INSTRUCTOR CONSOLE</p>
+  <nav class="rail-nav">
+    <a href="/admin" class="{% if page == 'dash' %}on{% endif %}"><span class="rail-idx">01</span><span>Overview</span></a>
+    <a href="/admin/submissions" class="{% if page == 'subs' %}on{% endif %}"><span class="rail-idx">02</span><span>Submissions</span></a>
+    <a href="/admin/students" class="{% if page == 'students' %}on{% endif %}"><span class="rail-idx">03</span><span>Students</span></a>
+    <a href="/admin/codes" class="{% if page == 'codes' %}on{% endif %}"><span class="rail-idx">04</span><span>Access codes</span></a>
+    <a href="/admin/audit" class="{% if page == 'audit' %}on{% endif %}"><span class="rail-idx">05</span><span>Activity log</span></a>
+  </nav>
+  <div class="rail-meta">
+    <div class="rail-kv"><span>MODE</span><strong>{{ 'PUBLISH' if mode == 'live' else 'TEST' }}</strong></div>
+    <div class="rail-kv"><span>TOOL</span><strong>{{ 'SUPERSAMPLE' if panel.run_tool == 'super_sample' else 'ROUTE' }}</strong></div>
+    <div class="rail-kv"><span>GROUP</span><strong>{{ panel.current_group }}</strong></div>
+    <div class="rail-kv"><span>INTAKE</span><strong>{{ 'OPEN' if panel.submissions_open == '1' else 'PAUSED' }}</strong></div>
+  </div>
+</aside>

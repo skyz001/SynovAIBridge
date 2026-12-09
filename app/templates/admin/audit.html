@@ -1,18 +1,31 @@
-{% extends "base.html" %}
+{% extends "admin/_base.html" %}
 {% set page = 'audit' %}
 {% block title %}Activity log · SynBBAIbridge{% endblock %}
-{% block main_class %}wide{% endblock %}
-{% block body %}
-<h1>Activity log</h1>
-{% include "admin/_nav.html" %}
-<div class="card scroll">
-<p class="muted">Every change made from this panel, newest first.</p>
-<table class="list">
-<tr><th>When (UTC)</th><th>Who</th><th>What</th><th>Submission</th><th>Details</th></tr>
-{% for e in entries %}
-<tr><td class="muted">{{ e.at | replace('T',' ') | replace('Z','') }}</td><td>{{ e.actor }}</td><td>{{ e.action }}</td>
-<td>{% if e.sub_id %}<a href="/admin/submissions/{{ e.sub_id }}">#{{ e.sub_id }}</a>{% endif %}</td><td>{{ e.detail }}</td></tr>
-{% else %}<tr><td colspan="5" class="muted">No admin actions yet.</td></tr>{% endfor %}
-</table>
+{% block admin_body %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow"><span class="eyebrow-num">05</span> IMMUTABLE RECORD</p>
+    <h1>Activity log</h1>
+  </div>
+  <span class="mono small muted">{{ entries|length }} ENTR{{ 'Y' if entries|length == 1 else 'IES' }}</span>
 </div>
+
+<section class="panel panel-flush">
+  <div class="scroll">
+    <table class="list">
+      <thead><tr><th>When (UTC)</th><th>Actor</th><th>Action</th><th>Submission</th><th>Details</th></tr></thead>
+      <tbody>
+      {% for e in entries %}
+      <tr>
+        <td class="mono small muted">{{ e.at | replace('T',' ') | replace('Z','') }}</td>
+        <td class="mono small">{{ e.actor }}</td>
+        <td><code>{{ e.action }}</code></td>
+        <td class="num">{% if e.sub_id %}<a href="/admin/submissions/{{ e.sub_id }}">#{{ e.sub_id }}</a>{% else %}—{% endif %}</td>
+        <td class="small">{{ e.detail }}</td>
+      </tr>
+      {% else %}<tr><td colspan="5" class="muted">No admin actions yet.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
 {% endblock %}

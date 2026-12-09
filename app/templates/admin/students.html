@@ -1,23 +1,41 @@
-{% extends "base.html" %}
+{% extends "admin/_base.html" %}
 {% set page = 'students' %}
 {% block title %}Students · SynBBAIbridge{% endblock %}
-{% block main_class %}wide{% endblock %}
-{% block body %}
-<h1>Students</h1>
-{% include "admin/_nav.html" %}
-<div class="card scroll">
-<div class="inline" style="justify-content:space-between;margin-bottom:8px">
-<p class="muted" style="margin:0">Counts from the bridge's records. SynovAI's own run limits are what decide whether a student can submit again.</p>
-{% if hide_test == '1' %}<a href="/admin/students">Show test-mode runs</a>{% else %}<a href="/admin/students?hide_test=1">Hide test-mode runs</a>{% endif %}
+{% block admin_body %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow"><span class="eyebrow-num">03</span> CLASS ROSTER ACTIVITY</p>
+    <h1>Students</h1>
+  </div>
+  {% if hide_test == '1' %}<a class="btn secondary" href="/admin/students">Show test-mode runs</a>{% else %}<a class="btn secondary" href="/admin/students?hide_test=1">Hide test-mode runs</a>{% endif %}
 </div>
-<table class="list">
-<tr><th>Student</th><th>Group</th><th>Runs sent</th><th>In progress</th><th>Done</th><th>Approved</th><th>Problems</th><th>Unsent drafts</th><th>Last activity</th></tr>
-{% for s in students %}
-<tr><td><a href="/admin/submissions?student={{ s.sso_email | urlencode }}">{{ s.sso_email }}</a></td><td>{{ s.grp or '' }}</td>
-<td>{{ s.runs_sent }}</td><td>{{ s.active }}</td><td>{{ s.done }}</td><td>{{ s.approved }}</td>
-<td>{% if s.problems %}<span class="flag">{{ s.problems }}</span>{% else %}0{% endif %}</td><td>{{ s.drafts }}</td>
-<td class="muted">{{ (s.last_activity or '')[:16] | replace('T',' ') }}</td></tr>
-{% else %}<tr><td colspan="9" class="muted">No students yet.</td></tr>{% endfor %}
-</table>
-</div>
+
+<section class="panel panel-flush">
+  <div style="padding:var(--space-3) var(--space-5);border-bottom:1px solid var(--border-hairline)" class="inline space-between">
+    <span class="muted small">Counts from bridge records. SynovAI enforces per-student run quotas.</span>
+    <span class="mono small muted">{{ students|length }} STUDENT{{ '' if students|length == 1 else 'S' }}</span>
+  </div>
+  <div class="scroll">
+    <table class="list">
+      <thead>
+        <tr><th>Student</th><th>Group</th><th>Runs sent</th><th>In progress</th><th>Done</th><th>Approved</th><th>Problems</th><th>Drafts</th><th>Last activity</th></tr>
+      </thead>
+      <tbody>
+      {% for s in students %}
+      <tr>
+        <td><a href="/admin/submissions?student={{ s.sso_email | urlencode }}">{{ s.sso_email }}</a></td>
+        <td>{{ s.grp or '—' }}</td>
+        <td class="num">{{ s.runs_sent }}</td>
+        <td class="num">{{ s.active }}</td>
+        <td class="num">{{ s.done }}</td>
+        <td class="num">{{ s.approved }}</td>
+        <td class="num">{% if s.problems %}<span class="flag">{{ s.problems }}</span>{% else %}0{% endif %}</td>
+        <td class="num">{{ s.drafts }}</td>
+        <td class="mono small muted">{{ (s.last_activity or '—')[:16] | replace('T',' ') }}</td>
+      </tr>
+      {% else %}<tr><td colspan="9" class="muted">No students yet.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
 {% endblock %}
