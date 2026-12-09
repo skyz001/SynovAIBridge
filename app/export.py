@@ -261,11 +261,8 @@ def build_pdf(sub: dict, turns: list[dict], *, group: str, status_label: str, to
 
     pdf.set_font("Helvetica", "B", 16)
     pdf.set_text_color(17, 19, 18)
-    pdf.multi_cell(usable_w, 7.5, _pdf_safe(f"#{sub_id} {sub.get('molecule_name') or 'Submission'}"))
-
-    pdf.set_font("Helvetica", "", 9)
-    pdf.set_text_color(85, 93, 87)
-    pdf.cell(0, 5.5, _pdf_safe(f"{sub.get('sso_email') or ''}  |  {group or 'No group'}"), new_x="LMARGIN", new_y="NEXT")
+    pdf.multi_cell(usable_w, 7.5, _pdf_safe(f"#{sub_id} {sub.get('molecule_name') or 'Submission'}"),
+                   new_x="LMARGIN", new_y="NEXT")
     pdf.ln(2)
     pdf.set_draw_color(201, 65, 21)
     pdf.set_line_width(0.5)
@@ -290,7 +287,7 @@ def build_pdf(sub: dict, turns: list[dict], *, group: str, status_label: str, to
         pdf.set_font("Courier" if k in ("SMILES", "InChIKey") else "Helvetica", "", 8.5 if k in ("SMILES", "InChIKey") else 9)
         pdf.set_text_color(17, 19, 18)
         pdf.set_xy(pdf.l_margin + key_w, y0)
-        pdf.multi_cell(val_w, 5.5, _pdf_safe(v))
+        pdf.multi_cell(val_w, 5.5, _pdf_safe(v), new_x="LMARGIN", new_y="NEXT")
         y1 = max(pdf.get_y(), y0 + 5.5)
         pdf.set_draw_color(210, 215, 210)
         pdf.line(pdf.l_margin, y1, pdf.w - pdf.r_margin, y1)
@@ -298,15 +295,17 @@ def build_pdf(sub: dict, turns: list[dict], *, group: str, status_label: str, to
 
     if sub.get("rationale"):
         pdf.ln(3)
+        pdf.set_x(pdf.l_margin)
         pdf.set_font("Helvetica", "B", 8.5)
         pdf.set_text_color(85, 93, 87)
         pdf.cell(0, 5, "PROJECT RATIONALE", new_x="LMARGIN", new_y="NEXT")
         pdf.set_font("Helvetica", "", 9.5)
         pdf.set_text_color(17, 19, 18)
-        pdf.multi_cell(usable_w, 5.2, _pdf_safe(sub["rationale"]))
+        pdf.multi_cell(usable_w, 5.2, _pdf_safe(sub["rationale"]), new_x="LMARGIN", new_y="NEXT")
 
     # Transcript section
     pdf.ln(5)
+    pdf.set_x(pdf.l_margin)
     pdf.set_font("Helvetica", "B", 10)
     pdf.set_text_color(17, 19, 18)
     pdf.cell(0, 6, f"CONVERSATION TRANSCRIPT ({len(turns)} TURN{'S' if len(turns) != 1 else ''})", new_x="LMARGIN", new_y="NEXT")
@@ -315,7 +314,7 @@ def build_pdf(sub: dict, turns: list[dict], *, group: str, status_label: str, to
     note_txt = "Written by the BoodleBox bot from its memory of the conversation; may be condensed on long sessions."
     if anonymized:
         note_txt += " Anonymized export: student email and detected identity patterns were redacted."
-    pdf.multi_cell(usable_w, 4.5, note_txt)
+    pdf.multi_cell(usable_w, 4.5, note_txt, new_x="LMARGIN", new_y="NEXT")
     pdf.ln(3)
 
     for turn in turns:
@@ -323,6 +322,7 @@ def build_pdf(sub: dict, turns: list[dict], *, group: str, status_label: str, to
         text = _pdf_safe((turn.get("text") or "").strip())
         if pdf.get_y() > pdf.h - 28:
             pdf.add_page()
+        pdf.set_x(pdf.l_margin)
         pdf.set_font("Helvetica", "B", 8.5)
         if who == "STUDENT":
             pdf.set_text_color(201, 65, 21)
@@ -331,7 +331,7 @@ def build_pdf(sub: dict, turns: list[dict], *, group: str, status_label: str, to
         pdf.cell(0, 5, who, new_x="LMARGIN", new_y="NEXT")
         pdf.set_font("Helvetica", "", 9.5)
         pdf.set_text_color(20, 22, 21)
-        pdf.multi_cell(usable_w, 5.0, text or "-")
+        pdf.multi_cell(usable_w, 5.0, text or "-", new_x="LMARGIN", new_y="NEXT")
         pdf.ln(2.5)
 
     return bytes(pdf.output())
