@@ -1,0 +1,151 @@
+/* Analytical Console — Design Token System
+ * Direction: Swiss laboratory instrumentation (Braun / HPLC / NMR).
+ * All components consume these tokens; avoid hardcoding values in templates.
+ */
+
+:root {
+  /* Typography */
+  --font-display: "Archivo", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  --font-body: "Source Sans 3", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --text-xs: 0.75rem;      /* 12px: indices, table headers, telemetry labels */
+  --text-sm: 0.875rem;     /* 14px: controls, metadata, captions */
+  --text-base: 0.96875rem; /* 15.5px: primary prose */
+  --text-md: 1.125rem;     /* 18px: section headings */
+  --text-lg: 1.375rem;     /* 22px: sub-page titles */
+  --text-xl: 1.875rem;     /* 30px: page display titles */
+  --text-2xl: 2.375rem;    /* 38px: headline telemetry figures */
+
+  --track-display: -0.03em;
+  --track-heading: -0.02em;
+  --track-label: 0.08em;
+  --leading-tight: 1.14;
+  --leading-body: 1.52;
+
+  /* Spacing scale (4px baseline) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* Geometry — sharp rectilinear instrument radii */
+  --radius-none: 0px;
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-dot: 999px;
+
+  /* Layout widths */
+  --shell-max: 1180px;
+  --admin-max: 1380px;
+  --rail-width: 224px;
+  --topbar-height: 52px;
+
+  /* Light theme — Cool Instrument Enamel (AA+ verified) */
+  --surface-ground: #ECEEEB;
+  --surface-panel: #F7F8F6;
+  --surface-recessed: #E1E5DF;
+  --surface-plate: #FDFDFB;
+  --surface-inverse: #141715;
+  --surface-hover: #E8ECE7;
+
+  --ink-primary: #111312;
+  --ink-secondary: #3E4440;
+  --ink-muted: #535B55;
+  --ink-inverse: #F0F2EF;
+  --ink-inverse-muted: #9BA39D;
+
+  --border-hairline: #C7CEC5;
+  --border-strong: #949F94;
+  --border-inverse: #2A302C;
+
+  /* Accent — Signal Vermilion */
+  --accent: #C94115;
+  --accent-hover: #A8340E;
+  --accent-ink: #FFFFFF;
+  --accent-tint: #FBECE6;
+  --accent-border: #E5A58E;
+
+  /* Semantic status roles */
+  --status-ok: #156A46;
+  --status-ok-bg: #E2F1E9;
+  --status-ok-border: #9ACAB1;
+
+  --status-warn: #8B5700;
+  --status-warn-bg: #F8EED9;
+  --status-warn-border: #D6BA7E;
+
+  --status-bad: #B62222;
+  --status-bad-bg: #FAE6E6;
+  --status-bad-border: #DE9C9C;
+
+  /* Instrument depth & focus */
+  --shadow-panel: 0 1px 0 rgba(17, 19, 18, 0.07);
+  --shadow-inset: inset 0 1px 2px rgba(17, 19, 18, 0.06);
+  --focus-ring: 0 0 0 2px var(--surface-panel), 0 0 0 4px var(--accent);
+
+  /* Motion — snappy mechanical detents */
+  --dur-fast: 110ms;
+  --dur-base: 160ms;
+  --ease-detent: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface-ground: #0D0F0E;
+    --surface-panel: #141816;
+    --surface-recessed: #0A0C0B;
+    --surface-plate: #ECEEE9;
+    --surface-inverse: #080A09;
+    --surface-hover: #1C221F;
+
+    --ink-primary: #E9EDE9;
+    --ink-secondary: #B9C2BC;
+    --ink-muted: #8E9891;
+    --ink-inverse: #E9EDE9;
+    --ink-inverse-muted: #8E9891;
+
+    --border-hairline: #262D29;
+    --border-strong: #3E4842;
+    --border-inverse: #232A26;
+
+    --accent: #F06436;
+    --accent-hover: #FF7B50;
+    --accent-ink: #111312;
+    --accent-tint: #2B1912;
+    --accent-border: #6B321F;
+
+    --status-ok: #55CF9B;
+    --status-ok-bg: #10241B;
+    --status-ok-border: #235840;
+
+    --status-warn: #EAB44C;
+    --status-warn-bg: #29200F;
+    --status-warn-border: #5E481A;
+
+    --status-bad: #F27D7D;
+    --status-bad-bg: #2B1414;
+    --status-bad-border: #662929;
+
+    --shadow-panel: 0 1px 0 rgba(0, 0, 0, 0.45);
+    --shadow-inset: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-fast: 0ms;
+    --dur-base: 0ms;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -13,6 +13,7 @@ from urllib.parse import quote
 
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
@@ -98,6 +99,7 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
             await entra.aclose()
 
     app = FastAPI(title="SynBBAIbridge", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
     app.add_middleware(SessionMiddleware, secret_key=settings.session_secret, same_site="lax",
                        https_only=settings.public or settings.synovai_mode == "live", max_age=8 * 3600)
     app.state.settings, app.state.store, app.state.bridge = settings, store, bridge
