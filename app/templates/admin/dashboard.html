@@ -368,17 +368,13 @@
 
       {% if settings.sso_mode != 'oidc' %}
       <div class="section-block" id="account-pw">
-        <div class="inline space-between">
-          <div>
-            <span class="field-label mb-0">My admin password</span>
-            <p class="muted small mt-1">Signed in as <code>{{ email }}</code> · {% if has_personal_pw %}<span class="pill done">Custom password active</span>{% else %}Using server default password{% endif %}</p>
-          </div>
-        </div>
+        <span class="field-label mb-0">My admin password</span>
+        <p class="muted small mt-1">Signed in as <code>{{ email }}</code></p>
         {% if pw_flash %}
         <div class="msg {{ 'ok' if pw_flash.ok else 'bad' }} mt-3 mb-0">{{ pw_flash.text }}</div>
         {% endif %}
         <details class="mt-2"{% if pw_flash and not pw_flash.ok %} open{% endif %}>
-          <summary>{{ 'Change my password' if has_personal_pw else 'Set a personal password' }}</summary>
+          <summary>Change my password</summary>
           <form method="post" action="/admin/account/password" autocomplete="off" class="mt-3">
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <div class="field">
