@@ -2,11 +2,26 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 import tempfile
 import threading
 from datetime import datetime, timezone
 from typing import Any, Optional
+
+STANDARD_GROUPS: tuple[str, ...] = tuple(f"Group {n}" for n in range(1, 13))
+_BARE_GROUP_RE = re.compile(r"^(?:group\s*)?(\d+)$", re.I)
+
+
+def normalize_group(value: str) -> str:
+    """Standardize group names so bare numbers ('3') or casing ('group 2') become 'Group N'."""
+    grp = " ".join((value or "").split())[:60]
+    if not grp:
+        return ""
+    m = _BARE_GROUP_RE.match(grp)
+    if m:
+        return f"Group {int(m.group(1))}"
+    return grp
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS submissions (
@@ -80,6 +95,15 @@ CREATE TABLE IF NOT EXISTS student_groups (
     updated_at   TEXT NOT NULL,
     updated_by   TEXT NOT NULL
 );
+-- Cached SynovAI enrollment checks per student & run mode (mock|live), updated via Check All.
+CREATE TABLE IF NOT EXISTS student_enrollment (
+    email        TEXT NOT NULL,
+    run_mode     TEXT NOT NULL,
+    status       TEXT NOT NULL,          -- enrolled | not_enrolled | error
+    message      TEXT NOT NULL DEFAULT '',
+    checked_at   TEXT NOT NULL,
+    PRIMARY KEY (email, run_mode)
+);
 -- Per-admin personal password overrides (salted PBKDF2-SHA256 hashes, never plaintext).
 CREATE TABLE IF NOT EXISTS admin_passwords (
     email        TEXT PRIMARY KEY,
@@ -147,6 +171,7 @@ MIGRATIONS = {
 
 DEFAULT_SETTINGS = {
     "current_group": "Group 1",
+    "boodlebox_url": "",          # Optional link to the course BoodleBox mentor bot shown on student landing page
     "submissions_open": "1",
     "closed_message": "Submissions are paused right now. Please check back later.",
     "group_mismatch": "warn",     # warn | block: SynovAI's group differs from current_group
@@ -209,6 +234,15 @@ class Store:
                                 "INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)",
                                 (f"{base}{suffix}", existing[base]),
                             )
+            # Normalize any legacy bare-number or inconsistent-case group names (e.g. "3" -> "Group 3").
+            cur_g = existing.get("current_group", "")
+            norm_cur = normalize_group(cur_g)
+            if norm_cur and norm_cur != cur_g:
+                self._conn.execute("UPDATE settings SET value=? WHERE key='current_group'", (norm_cur,))
+            for r in self._conn.execute("SELECT email, group_name FROM student_groups").fetchall():
+                ng = normalize_group(r[1])
+                if ng and ng != r[1]:
+                    self._conn.execute("UPDATE student_groups SET group_name=? WHERE email=?", (ng, r[0]))
 
     def _exec(self, sql: str, args: tuple = ()) -> sqlite3.Cursor:
         with self._lock:
@@ -329,7 +363,7 @@ class Store:
 
     def set_student_group(self, email: str, group_name: str, actor: str) -> None:
         em = email.strip().lower()
-        grp = " ".join(group_name.split())[:60]
+        grp = normalize_group(group_name)
         if not grp:
             self._exec("DELETE FROM student_groups WHERE email=?", (em,))
             return
@@ -339,6 +373,22 @@ class Store:
             "updated_at=excluded.updated_at, updated_by=excluded.updated_by",
             (em, grp, now_iso(), actor),
         )
+
+    # ------------------------------------------------------------ cached SynovAI enrollment checks
+    def set_student_enrollment(self, email: str, run_mode: str, status: str, message: str) -> None:
+        self._exec(
+            "INSERT INTO student_enrollment (email, run_mode, status, message, checked_at) VALUES (?, ?, ?, ?, ?) "
+            "ON CONFLICT(email, run_mode) DO UPDATE SET status=excluded.status, "
+            "message=excluded.message, checked_at=excluded.checked_at",
+            (email.strip().lower(), run_mode, status, (message or "")[:500], now_iso()),
+        )
+
+    def all_student_enrollments(self, run_mode: str) -> dict[str, dict]:
+        rows = self._exec(
+            "SELECT email, status, message, checked_at FROM student_enrollment WHERE run_mode=?",
+            (run_mode,),
+        ).fetchall()
+        return {r["email"]: dict(r) for r in rows}
 
     # ------------------------------------------------------------ per-admin personal passwords
     def get_admin_password(self, email: str) -> Optional[dict]:
@@ -506,6 +556,18 @@ class Store:
             "  SELECT group_name AS g FROM student_groups"
             ") WHERE g IS NOT NULL AND g != '' ORDER BY g").fetchall()
         return [r["g"] for r in rows if r["g"]]
+
+    def group_options(self) -> list[str]:
+        """Standardized dropdown list (Group 1..12) plus any custom group already present."""
+        opts = list(STANDARD_GROUPS)
+        seen = set(opts)
+        extra = [self.setting("current_group")] + self.groups()
+        for g in extra:
+            ng = normalize_group(g)
+            if ng and ng not in seen:
+                seen.add(ng)
+                opts.append(ng)
+        return opts
 
     def student_summary(self, *, hide_test: bool = False) -> list[dict]:
         extra = " AND COALESCE(run_mode, 'mock')='live'" if hide_test else ""

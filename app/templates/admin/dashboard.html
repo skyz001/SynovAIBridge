@@ -270,12 +270,20 @@
           <label class="field-label" for="closed-msg">Paused banner message</label>
           <input id="closed-msg" class="input-full" type="text" name="closed_message" value="{{ panel.closed_message }}" maxlength="300">
         </div>
+        <div class="field">
+          <label class="field-label" for="boodlebox-url">BoodleBox bot link (student landing page)</label>
+          <input id="boodlebox-url" class="input-full mono" type="url" name="boodlebox_url" value="{{ panel.boodlebox_url }}" maxlength="500" placeholder="https://box.boodle.ai/...">
+          <p class="muted small mt-1">Shown as the Step 1 button when students sign in. Update anytime if the bot link changes.</p>
+        </div>
         <details class="mt-2 mb-3">
           <summary>Group settings (default: {{ panel.current_group }})</summary>
           <div class="field mt-3">
             <label class="field-label" for="grp-input">Default submitting group</label>
-            <input id="grp-input" class="input-full" type="text" name="current_group" value="{{ panel.current_group }}" list="groups" maxlength="60" required>
-            <datalist id="groups">{% for g in known_groups %}<option value="{{ g }}">{% endfor %}</datalist>
+            <select id="grp-input" class="input-full" name="current_group">
+              {% for g in group_options %}
+              <option value="{{ g }}" {% if panel.current_group == g %}selected{% endif %}>{{ g }}</option>
+              {% endfor %}
+            </select>
           </div>
           <div class="field">
             <label class="field-label" for="mismatch-select">Group mismatch in SynovAI</label>

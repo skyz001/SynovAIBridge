@@ -54,9 +54,9 @@ def test_code_generation_hashing_and_normalization():
 
 def test_admin_generates_hashed_codes_and_student_signs_in(codes_app):
     c, app, s = codes_app
-    # Instructor signs in with ADMIN_LOGIN_PASSWORD
+    # Instructor signs in with ADMIN_LOGIN_PASSWORD -> lands on /choose
     r = login(c, PROF, ADMIN_PW)
-    assert r.status_code == 200 and "Submit your project molecule" in r.text
+    assert r.status_code == 200 and "/choose" in str(r.url) and "Control Panel" in r.text
     csrf = csrf_of(r.text)
 
     # Generate codes for two students
@@ -79,9 +79,9 @@ def test_admin_generates_hashed_codes_and_student_signs_in(codes_app):
     assert login(student, S1, ADMIN_PW).status_code == 400
     assert login(student, S1, gen[S2]).status_code == 400
 
-    # Student signs in with their own code (case- and dash-insensitive)
+    # Student signs in with their own code (case- and dash-insensitive) -> lands on /start
     r = login(student, S1, gen[S1].lower().replace("-", ""))
-    assert r.status_code == 200 and "Submit your project molecule" in r.text
+    assert r.status_code == 200 and "/start" in str(r.url) and "Start your synthesis project" in r.text
     assert app.state.store.get_access_code(S1)["last_used_at"] is not None
 
     # Resetting the code immediately invalidates the student's existing session

@@ -173,7 +173,7 @@ def test_inline_health_json_and_admin_password_change(env2):
     assert "/choose" in str(r_ok.url)
     assert "Control Panel" in r_ok.text and "Student Project Submission" in r_ok.text
 
-    # Regular students still land directly on /submit (and /choose redirects them to /submit)
+    # Regular students land on /start (and /choose redirects them to /start)
     login(c, STUDENT)
-    assert "/submit" in str(c.get("/choose").url)
+    assert "/start" in str(c.get("/choose").url)
 

@@ -23,7 +23,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 
 from . import auth, explain, export, poller
 from .parse import EMAIL_RE, email_matches_domains, format_domains
-from .store import STATUS_GROUPS, Store, now_iso
+from .store import STATUS_GROUPS, Store, normalize_group, now_iso
 from .mode import MODE_LABELS, Bridge
 from .synovai import (
     DEFAULT_WEBHOOK_EVENTS, FAILURE_MODE_LABELS, OUTCOME_STATUS_LABELS,
@@ -137,8 +137,7 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
                 seen.add(s["id"])
                 attention_unique.append(s)
         tiles["attention"] = len(attention_unique)
-        known_groups = sorted(set(store.groups()) | {f"Group {n}" for n in range(1, 7)},
-                              key=lambda g: (len(g), g))
+        group_options = store.group_options()
         fixed, extra = auth.admin_emails(app)
         client = bridge.client
         mode = bridge.mode
@@ -149,7 +148,7 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
                       other_active=store.count_active(other), mode_changed_at=store.setting("mode_changed_at"),
                       mode_labels=MODE_LABELS, tiles=tiles, attention=attention_unique,
                       active=store.search(status="active", limit=50), audit=store.audit_entries(15),
-                      known_groups=known_groups, calls_available=client.limiter.available(),
+                      group_options=group_options, calls_available=client.limiter.available(),
                       calls_per_min=client.limiter.per_minute, reserve=poller.RESERVE,
                       rate_limit=client.rate_limit_snapshot(),
                       synovai_health=bridge.health_snapshot(mode),
@@ -167,11 +166,18 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
     @app.post("/admin/settings")
     async def save_settings(request: Request, csrf: str = Form(""), current_group: str = Form(""),
                             submissions_open: str = Form(""), closed_message: str = Form(""),
-                            group_mismatch: str = Form("warn")):
+                            group_mismatch: str = Form("warn"), boodlebox_url: Optional[str] = Form(None)):
         actor = admin_post(request, csrf)
         old = store.get_settings()
+        new_bot = old["boodlebox_url"]
+        if boodlebox_url is not None:
+            raw_bot = boodlebox_url.strip()[:500]
+            if raw_bot and not (raw_bot.startswith("https://") or raw_bot.startswith("http://")):
+                return go(request, "/admin", "BoodleBox link must start with https:// (or leave blank to clear).")
+            new_bot = raw_bot
         new = {
-            "current_group": " ".join(current_group.split())[:60] or old["current_group"],
+            "current_group": normalize_group(current_group) or old["current_group"],
+            "boodlebox_url": new_bot,
             "submissions_open": "1" if submissions_open == "1" else "0",
             "closed_message": " ".join(closed_message.split())[:300] or old["closed_message"],
             "group_mismatch": group_mismatch if group_mismatch in ("warn", "block") else "warn",
@@ -786,7 +792,8 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
                       precheck=json.dumps(precheck, indent=2), audit=store.audit_entries(50, sub_id=sub_id),
                       warnings=[w for w in (sub["warnings"] or "").split("\n") if w],
                       others=store.search(email=sub["sso_email"], include_hidden=True, limit=50),
-                      voidable=sub["status"] in VOIDABLE, group_of=group_of)
+                      voidable=sub["status"] in VOIDABLE, group_of=group_of,
+                      group_options=store.group_options())
 
     # ------------------------------------------------------------ In-bridge pipeline stages (Tier 3)
     def _synovai_project_id(sub: dict) -> str:
@@ -906,7 +913,7 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
     async def set_group(request: Request, sub_id: int, csrf: str = Form(""), group: str = Form("")):
         actor = admin_post(request, csrf)
         sub = get_sub(sub_id)
-        group = " ".join(group.split())[:60]
+        group = normalize_group(group)
         if group and group != sub["bridge_group"]:
             store.update(sub_id, bridge_group=group)
             store.audit(actor, "set_group", f"{sub['bridge_group']!r} → {group!r}", sub_id)
@@ -1002,12 +1009,31 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         return back(request, sub_id, "Voided. The student can paste a new block.")
 
     # ------------------------------------------------------------ students, codes & audit
+    def _enrollment_detail(data: dict, mode_name: str) -> str:
+        cls_name = (data.get("class") or {}).get("name") or "SynovAI class"
+        projs = data.get("projects") or []
+        summary = ", ".join(
+            f"{(p.get('group') or {}).get('name') or 'no group'}: "
+            f"{(p.get('runs_left') or {}).get('super_sample', 0)} SuperSample / "
+            f"{(p.get('runs_left') or {}).get('predict_route', 0)} route left"
+            for p in projs
+        ) or "no open projects"
+        return f"Enrolled in {cls_name} ({mode_name} mode) · {summary}"
+
     def render_students(request: Request, *, status: int = 200, hide_test: str = "",
                         generated: Optional[list[tuple[str, str]]] = None,
                         error: str = "", msg: str = "") -> HTMLResponse:
+        rows = store.student_summary(hide_test=hide_test == "1")
+        enrollments = store.all_student_enrollments(bridge.mode)
+        for s in rows:
+            enr = enrollments.get(s["sso_email"])
+            s["enroll_status"] = enr["status"] if enr else ""
+            s["enroll_message"] = enr["message"] if enr else ""
+            s["enroll_checked_at"] = enr["checked_at"] if enr else ""
         resp = render(
             request, "admin/students.html", status,
-            students=store.student_summary(hide_test=hide_test == "1"),
+            students=rows,
+            group_options=store.group_options(),
             code_count=len(store.list_access_codes()),
             hide_test=hide_test,
             generated=generated or [],
@@ -1029,6 +1055,7 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         if not EMAIL_RE.match(email):
             return go(request, "/admin/students", "Invalid email address.")
         client = bridge.client
+        mode_name = bridge.mode
         if client.limiter.available() <= poller.RESERVE:
             return go(request, "/admin/students", "SynovAI's shared limit is nearly used this minute. Try again shortly.")
         try:
@@ -1036,18 +1063,63 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         except SynovAIError as exc:
             store.audit(actor, "check_student", f"{email}: {exc.code}")
             if exc.code == "student_not_enrolled":
+                detail = f"Not enrolled in SynovAI ({mode_name} mode). Add this exact email to your class on platform.synovai.net."
+                store.set_student_enrollment(email, mode_name, "not_enrolled", detail)
                 return go(request, "/admin/students",
                           f"{email} is NOT enrolled in SynovAI. Add/enroll this exact email in your class on platform.synovai.net.")
+            detail = f"SynovAI check failed ({mode_name} mode): {exc.message}"
+            store.set_student_enrollment(email, mode_name, "error", detail)
             return go(request, "/admin/students", f"SynovAI check for {email} failed: {exc.message}")
-        projs = data.get("projects") or []
-        summary = ", ".join(
-            f"{(p.get('group') or {}).get('name') or 'no group'}: "
-            f"{(p.get('runs_left') or {}).get('super_sample', 0)} SuperSample / "
-            f"{(p.get('runs_left') or {}).get('predict_route', 0)} route left"
-            for p in projs
-        ) or "no open projects"
-        store.audit(actor, "check_student", f"{email}: enrolled ({bridge.mode})")
-        return go(request, "/admin/students", f"{email} IS enrolled in SynovAI ({bridge.mode} mode · {summary}).")
+        detail = _enrollment_detail(data, mode_name)
+        store.set_student_enrollment(email, mode_name, "enrolled", detail)
+        store.audit(actor, "check_student", f"{email}: enrolled ({mode_name})")
+        return go(request, "/admin/students", f"{email}: {detail}.")
+
+    @app.post("/admin/students/check-all")
+    async def check_all_students_enrollment(request: Request, csrf: str = Form("")):
+        actor = admin_post(request, csrf)
+        rows = store.student_summary()
+        if not rows:
+            return go(request, "/admin/students", "No students on the roster to check yet.")
+        client = bridge.client
+        mode_name = bridge.mode
+        enrolled = 0
+        not_enrolled = 0
+        errors = 0
+        skipped = 0
+        for s in rows:
+            em = s["sso_email"]
+            if client.limiter.available() <= poller.RESERVE:
+                skipped += 1
+                continue
+            try:
+                data = await client.get_projects(em, max_wait=0, source="admin_check_all", actor=em)
+            except SynovAIError as exc:
+                if exc.code == "student_not_enrolled":
+                    not_enrolled += 1
+                    store.set_student_enrollment(
+                        em, mode_name, "not_enrolled",
+                        f"Not enrolled in SynovAI ({mode_name} mode). Add this exact email to your class on platform.synovai.net.",
+                    )
+                else:
+                    errors += 1
+                    store.set_student_enrollment(
+                        em, mode_name, "error",
+                        f"Check failed ({mode_name} mode): {exc.message}",
+                    )
+                continue
+            enrolled += 1
+            store.set_student_enrollment(em, mode_name, "enrolled", _enrollment_detail(data, mode_name))
+        checked = enrolled + not_enrolled + errors
+        summary = f"Checked {checked} student(s) ({mode_name} mode): {enrolled} enrolled, {not_enrolled} not enrolled"
+        if errors:
+            summary += f", {errors} error(s)"
+        if skipped:
+            summary += f". Skipped {skipped} to stay within SynovAI's per-minute rate limit — click Check all again in a minute"
+        summary += "."
+        store.audit(actor, "check_all_students",
+                    f"{checked} checked: {enrolled} enrolled, {not_enrolled} not enrolled, {errors} err, {skipped} skipped ({mode_name})")
+        return go(request, "/admin/students", summary)
 
     @app.post("/admin/students/group")
     async def set_student_group(request: Request, csrf: str = Form(""), email: str = Form(""), group: str = Form("")):
@@ -1055,7 +1127,7 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         email = email.strip().lower()
         if not EMAIL_RE.match(email):
             return go(request, "/admin/students", "Invalid email address.")
-        grp = " ".join(group.split())[:60]
+        grp = normalize_group(group)
         store.set_student_group(email, grp, actor)
         store.audit(actor, "set_student_group", f"{email} -> {grp or '(class default)'}")
         if grp:
@@ -1084,7 +1156,7 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
             if wrong_dom:
                 return render_students(request, status=400,
                                        error=f"Email must end with {format_domains(domain)}: {wrong_dom[0]}")
-        grp = " ".join(group.split())[:60]
+        grp = normalize_group(group)
         generated: list[tuple[str, str]] = []
         skipped = 0
         for e in seen:

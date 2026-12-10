@@ -30,7 +30,7 @@
       </div>
     </a>
 
-    <a href="/submit" class="choose-card">
+    <div class="choose-card">
       <div>
         <p class="eyebrow eyebrow-tight">STUDENT VIEW</p>
         <h2>Student Project Submission</h2>
@@ -40,9 +40,12 @@
         <div class="inline mb-4">
           <span class="pill">{{ tool_labels.get(panel.run_tool, panel.run_tool) }}</span>
         </div>
-        <span class="btn secondary">Open Submission Page →</span>
+        <div class="inline">
+          <a href="/submit" class="btn secondary">Open Submission Page →</a>
+          <a href="/start" class="btn-sm">Student landing page</a>
+        </div>
       </div>
-    </a>
+    </div>
   </div>
 </div>
 {% endblock %}

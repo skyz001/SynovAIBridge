@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Welcome · SynovAIBridge{% endblock %}
+{% block body %}
+<div class="choose-wrap">
+  <div class="page-head">
+    <div>
+      <p class="eyebrow"><span class="eyebrow-num">00</span> ORGANIC CHEMISTRY II · SYNTHESIS PROJECT</p>
+      <h1>Start your synthesis project</h1>
+    </div>
+    <div class="inline">
+      <span class="pill">{{ tool_labels.get(panel.run_tool, panel.run_tool) }}</span>
+      {% if panel.submissions_open != '1' %}<span class="pill failed">Intake paused</span>{% endif %}
+    </div>
+  </div>
+
+  {% if panel.submissions_open != '1' %}
+  <div class="msg warn"><strong>Submissions are paused.</strong> {{ panel.closed_message }}</div>
+  {% endif %}
+
+  <div class="choose-grid">
+    <div class="choose-card choose-primary">
+      <div>
+        <p class="eyebrow eyebrow-tight">STEP 1 · TARGET SELECTION</p>
+        <h2>Chat with the BoodleBox Bot</h2>
+        <p class="muted small mt-2">Work with the course chemistry mentor bot to choose a target molecule, inspect structures on MolView, talk through reactions and lab safety, and generate your submission block by typing <code>SUBMIT</code>.</p>
+      </div>
+      <div>
+        {% if panel.boodlebox_url %}
+          <a href="{{ panel.boodlebox_url }}" target="_blank" rel="noopener" class="btn">Open BoodleBox Bot ↗</a>
+          <p class="muted small mt-2">Opens in a new tab. When finished, copy the bot's submission block and come back here for Step 2.</p>
+        {% else %}
+          <p class="muted small">Your instructor hasn't added the BoodleBox bot link yet. Check your course syllabus or LMS for the link, then return here for Step 2.</p>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="choose-card">
+      <div>
+        <p class="eyebrow eyebrow-tight">STEP 2 · ROUTE PLANNING</p>
+        <h2>Submit to SynovAIBridge</h2>
+        <p class="muted small mt-2">Paste your BoodleBox submission block to verify your 2D structure, check your SynovAI class allowance, run route prediction, and compare candidate routes side-by-side.</p>
+      </div>
+      <div>
+        <div class="inline mb-4">
+          <span class="pill">{{ subs | length }} submission{{ '' if subs|length == 1 else 's' }} recorded</span>
+        </div>
+        <a href="/submit" class="btn {{ 'secondary' if panel.boodlebox_url else '' }}">Go to Submission Page →</a>
+      </div>
+    </div>
+  </div>
+
+  {% if subs %}
+  <section class="panel mt-6">
+    <div class="panel-head">
+      <h2>Your recent submissions</h2>
+      <a class="btn-sm" href="/submit">Open submission page</a>
+    </div>
+    <ul class="sub-ledger">
+      {% for s in subs[:5] %}
+      <li>
+        <div class="sub-ledger-top">
+          <a href="/status/{{ s.id }}" class="sub-ledger-name">{{ s.molecule_name }}</a>
+          <span class="mono small muted nowrap">{{ s.created_at[:10] }}</span>
+        </div>
+        <div class="sub-ledger-meta">
+          <span class="pill {{ s.status }}">{{ labels[s.status] }}</span>
+          <span class="mono small muted nowrap">{% if (s.run_tool or 'predict_route') == 'super_sample' %}{{ s.lengths or s.route_steps }} steps · SuperSample{% else %}{{ s.route_steps }} steps · Route{% endif %}</span>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

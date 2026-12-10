@@ -6,7 +6,11 @@
     <p class="eyebrow"><span class="eyebrow-num">01</span> TARGET INGESTION</p>
     <h1>Submit your project molecule</h1>
   </div>
-  <span class="pill">{{ tool_labels.get(panel.run_tool, panel.run_tool) }}</span>
+  <div class="inline">
+    <a class="btn-sm" href="/start">← Start</a>
+    {% if panel.boodlebox_url %}<a class="btn-sm" href="{{ panel.boodlebox_url }}" target="_blank" rel="noopener">Open BoodleBox Bot ↗</a>{% endif %}
+    <span class="pill">{{ tool_labels.get(panel.run_tool, panel.run_tool) }}</span>
+  </div>
 </div>
 
 {% if panel.submissions_open != '1' %}

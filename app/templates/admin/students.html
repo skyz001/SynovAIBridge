@@ -10,6 +10,10 @@
   <div class="inline">
     <span class="pill {{ 'done' if settings.sso_mode == 'codes' else 'queued' }}">SSO_MODE={{ settings.sso_mode }}</span>
     {% if hide_test == '1' %}<a class="btn secondary" href="/admin/students">Show test-mode runs</a>{% else %}<a class="btn secondary" href="/admin/students?hide_test=1">Hide test-mode runs</a>{% endif %}
+    <form method="post" action="/admin/students/check-all">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="secondary" {% if not students %}disabled{% endif %} title="Check SynovAI enrollment for every student on this roster">Check all SynovAI</button>
+    </form>
     <a class="btn" href="#add-students">Add students</a>
   </div>
 </div>
@@ -69,6 +73,7 @@ function copyCodesTable(btn){
         <tr>
           <th>Student</th>
           <th>Access code</th>
+          <th>SynovAI</th>
           <th>Runs</th>
           <th class="actions-head">Actions</th>
         </tr>
@@ -80,12 +85,16 @@ function copyCodesTable(btn){
           <a href="/admin/submissions?student={{ s.sso_email | urlencode }}">{{ s.sso_email }}</a>
           <div class="cell-sub">{{ ('Active ' + ((s.last_activity or '')[:16] | replace('T',' '))) if s.last_activity else 'No activity' }}</div>
           <details class="group-edit">
-            <summary>Group: {{ s.assigned_group or panel.current_group }} (edit)</summary>
+            <summary>{{ s.assigned_group or panel.current_group }} · edit</summary>
             <form method="post" action="/admin/students/group" class="group-form">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="email" value="{{ s.sso_email }}">
-              <label class="group-form-label" for="grp-{{ loop.index }}">Group</label>
-              <input id="grp-{{ loop.index }}" type="text" name="group" value="{{ s.assigned_group or '' }}" maxlength="60" placeholder="Default: {{ panel.current_group }}">
+              <select id="grp-{{ loop.index }}" name="group" aria-label="Assign group for {{ s.sso_email }}">
+                <option value="" {% if not s.assigned_group %}selected{% endif %}>Default ({{ panel.current_group }})</option>
+                {% for g in group_options %}
+                <option value="{{ g }}" {% if s.assigned_group == g %}selected{% endif %}>{{ g }}</option>
+                {% endfor %}
+              </select>
               <button class="btn-sm">Save</button>
             </form>
           </details>
@@ -98,6 +107,26 @@ function copyCodesTable(btn){
             <span class="muted small">None</span>
           {% endif %}
         </td>
+        <td class="nowrap">
+          {% set tip_time = (' · Checked ' + (s.enroll_checked_at[:16] | replace('T',' ')) + ' UTC') if s.enroll_checked_at else '' %}
+          {% if s.enroll_status == 'enrolled' %}
+            <span class="enroll-tip" tabindex="0" data-tip="{{ s.enroll_message }}{{ tip_time }}" title="{{ s.enroll_message }}{{ tip_time }}">
+              <span class="enroll-badge ok"><span class="led" aria-hidden="true"></span>Enrolled</span>
+            </span>
+          {% elif s.enroll_status == 'not_enrolled' %}
+            <span class="enroll-tip" tabindex="0" data-tip="{{ s.enroll_message }}{{ tip_time }}" title="{{ s.enroll_message }}{{ tip_time }}">
+              <span class="enroll-badge bad"><span class="led" aria-hidden="true"></span>Not enrolled</span>
+            </span>
+          {% elif s.enroll_status == 'error' %}
+            <span class="enroll-tip" tabindex="0" data-tip="{{ s.enroll_message }}{{ tip_time }}" title="{{ s.enroll_message }}{{ tip_time }}">
+              <span class="enroll-badge warn"><span class="led" aria-hidden="true"></span>Check error</span>
+            </span>
+          {% else %}
+            <span class="enroll-tip" tabindex="0" data-tip="Not checked in {{ mode }} mode yet. Click Check all SynovAI above." title="Not checked in {{ mode }} mode yet. Click Check all SynovAI above.">
+              <span class="enroll-badge idle"><span class="led" aria-hidden="true"></span>Unchecked</span>
+            </span>
+          {% endif %}
+        </td>
         <td>
           <div class="run-stats">
             <span>{{ s.runs_sent }} sent</span><span class="stat-sep">·</span><span class="{{ 'stat-warn' if s.active else '' }}">{{ s.active }} active</span><span class="stat-sep">·</span><span>{{ s.done }} done</span>
@@ -108,11 +137,6 @@ function copyCodesTable(btn){
         </td>
         <td class="actions-cell">
           <div class="inline">
-            <form method="post" action="/admin/students/check">
-              <input type="hidden" name="csrf" value="{{ csrf }}">
-              <input type="hidden" name="email" value="{{ s.sso_email }}">
-              <button class="btn-sm">Check SynovAI</button>
-            </form>
             {% if s.has_code %}
             <form method="post" action="/admin/codes/reset">
               <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -134,7 +158,7 @@ function copyCodesTable(btn){
           </div>
         </td>
       </tr>
-      {% else %}<tr><td colspan="4" class="muted">No students yet. Paste your roster below to generate access codes.</td></tr>{% endfor %}
+      {% else %}<tr><td colspan="5" class="muted">No students yet. Paste your roster below to generate access codes.</td></tr>{% endfor %}
       </tbody>
     </table>
   </div>
@@ -155,11 +179,50 @@ function copyCodesTable(btn){
     <details class="mb-4">
       <summary>Optional: assign to a specific group (default: {{ panel.current_group }})</summary>
       <div class="field mt-2">
-        <label class="field-label" for="roster-group">Group name</label>
-        <input id="roster-group" class="input-sm" type="text" name="group" maxlength="60" placeholder="Default: {{ panel.current_group }}">
+        <label class="field-label" for="roster-group">Group</label>
+        <select id="roster-group" class="input-sm" name="group">
+          <option value="">Default ({{ panel.current_group }})</option>
+          {% for g in group_options %}
+          <option value="{{ g }}">{{ g }}</option>
+          {% endfor %}
+        </select>
       </div>
     </details>
     <button>Generate access codes</button>
   </form>
 </section>
+
+<div id="enroll-popover" class="enroll-popover" role="tooltip" hidden></div>
+<script>
+(function(){
+  var pop = document.getElementById("enroll-popover");
+  if(!pop) return;
+  function show(el){
+    var txt = el.getAttribute("data-tip");
+    if(!txt) return;
+    // Suppress duplicate native browser tooltip while custom popover is active
+    if(el.hasAttribute("title")){ el.dataset.origTitle = el.getAttribute("title"); el.removeAttribute("title"); }
+    pop.textContent = txt;
+    pop.hidden = false;
+    var r = el.getBoundingClientRect();
+    var pw = pop.offsetWidth, ph = pop.offsetHeight;
+    var top = r.top - ph - 8;
+    if(top < 8) top = r.bottom + 8;
+    var left = r.left + (r.width - pw) / 2;
+    left = Math.max(8, Math.min(window.innerWidth - pw - 8, left));
+    pop.style.top = top + "px";
+    pop.style.left = left + "px";
+  }
+  function hide(el){
+    pop.hidden = true;
+    if(el && el.dataset.origTitle){ el.setAttribute("title", el.dataset.origTitle); }
+  }
+  document.querySelectorAll(".enroll-tip").forEach(function(el){
+    el.addEventListener("mouseenter", function(){ show(el); });
+    el.addEventListener("mouseleave", function(){ hide(el); });
+    el.addEventListener("focus", function(){ show(el); });
+    el.addEventListener("blur", function(){ hide(el); });
+  });
+})();
+</script>
 {% endblock %}

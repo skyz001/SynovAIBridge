@@ -247,7 +247,7 @@ def test_test_password_required_when_set(settings):
         r = c.post("/login", data={"email": "jdoe@huntington.edu", "password": "nope"})
         assert r.status_code == 400 and "Wrong test password" in r.text
         r = c.post("/login", data={"email": "jdoe@huntington.edu", "password": "letmein123"})
-        assert "Submit your project molecule" in r.text
+        assert "/start" in str(r.url) and "Start your synthesis project" in r.text
 
 
 def test_public_deploy_needs_password_and_secret(tmp_path):
