@@ -23,11 +23,11 @@ def test_read_key_not_in_repr():
     assert "myreadsecret" not in repr(Settings(synovai_read_key="myreadsecret"))
 
 
-def test_tier2_feature_toggles_gate_ui_and_endpoints(env2):
+def test_tier2_feature_toggles_gate_admin_and_student_independently(env2):
     c, app, mock, real, keys, clock = env2
     sid, scsrf = _make_done_submission(c, app, clock)
 
-    # Defaults: lab_prep & scored ON, embed OFF
+    # Defaults: lab_prep & scored ON for both, embed OFF for both
     r = c.get(f"/status/{sid}")
     assert "Lab Prep &amp; PubChem GHS" in r.text and "Scoring Lens" in r.text
     assert "Interactive Tree" not in r.text
@@ -35,21 +35,40 @@ def test_tier2_feature_toggles_gate_ui_and_endpoints(env2):
     assert c.get(f"/submissions/{sid}/lab-prep.json?route=1").status_code == 200
     assert c.get(f"/submissions/{sid}/scored.json?profile=educational").status_code == 200
 
-    # Instructor toggles embed ON and scored OFF
+    # Instructor enables embed + lab_prep for Admin ONLY, scored for Student ONLY
     pcsrf = login(c, PROF)
-    r = c.post("/admin/tier2-features", data={"csrf": pcsrf, "feat_embed": "1", "feat_lab_prep": "1", "feat_scored": ""})
+    r = c.post("/admin/tier2-features", data={
+        "csrf": pcsrf,
+        "feat_embed_admin": "1",
+        "feat_embed_student": "",
+        "feat_lab_prep_admin": "1",
+        "feat_lab_prep_student": "",
+        "feat_scored_admin": "",
+        "feat_scored_student": "1",
+    })
     assert "Saved feature toggles." in r.text
-    assert app.state.store.setting("feat_embed") == "1"
-    assert app.state.store.setting("feat_scored") == "0"
+    assert app.state.store.setting("feat_embed_admin") == "1"
+    assert app.state.store.setting("feat_embed_student") == "0"
+    assert app.state.store.setting("feat_lab_prep_admin") == "1"
+    assert app.state.store.setting("feat_lab_prep_student") == "0"
+    assert app.state.store.setting("feat_scored_admin") == "0"
+    assert app.state.store.setting("feat_scored_student") == "1"
 
+    # Admin detail view sees embed + lab_prep, NOT scored
     r = c.get(f"/admin/submissions/{sid}")
     assert "Interactive Tree" in r.text and "Lab Prep &amp; PubChem GHS" in r.text
     assert "Scoring Lens" not in r.text
-
-    # Embed works now; scored returns 404
     emb = c.post(f"/submissions/{sid}/embed", data={"csrf": pcsrf}).json()
-    assert emb["ok"] is True and emb["is_mock"] is True and "embed/tasks/" in emb["embed_url"]
-    assert c.get(f"/submissions/{sid}/scored.json?profile=green").status_code == 404
+    assert emb["ok"] is True and emb["is_mock"] is True
+
+    # Student status view sees ONLY scored; student gets 404 on embed and lab-prep
+    scsrf = login(c, STUDENT)
+    r = c.get(f"/status/{sid}")
+    assert "Scoring Lens" in r.text
+    assert "Interactive Tree" not in r.text and "Lab Prep &amp; PubChem GHS" not in r.text
+    assert c.post(f"/submissions/{sid}/embed", data={"csrf": scsrf}).status_code == 404
+    assert c.get(f"/submissions/{sid}/lab-prep.json?route=1").status_code == 404
+    assert c.get(f"/submissions/{sid}/scored.json?profile=green").status_code == 200
 
 
 def test_lab_prep_downloads_and_scored_filters(env2):

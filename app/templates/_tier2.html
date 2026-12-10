@@ -1,9 +1,13 @@
-{# Optional read-only SynovAI tools (Features 5, 6, 7), each toggled independently on Overview. #}
-{% set any_t2 = (panel.feat_embed == '1' or panel.feat_lab_prep == '1' or panel.feat_scored == '1') %}
+{# Optional read-only SynovAI tools (Features 5, 6, 7), toggled independently for Admin and Student views. #}
+{% set is_admin_view = (t2_view == 'admin') %}
+{% set show_embed = (panel.feat_embed_admin == '1') if is_admin_view else (panel.feat_embed_student == '1') %}
+{% set show_lab_prep = (panel.feat_lab_prep_admin == '1') if is_admin_view else (panel.feat_lab_prep_student == '1') %}
+{% set show_scored = (panel.feat_scored_admin == '1') if is_admin_view else (panel.feat_scored_student == '1') %}
+{% set any_t2 = (show_embed or show_lab_prep or show_scored) %}
 {% set t2_ready = ((sub.run_mode or 'mock') == 'mock') or has_read_key %}
 {% if any_t2 and sub.job_id and sub.status in ('done', 'approved') %}
   {% if not t2_ready %}
-    {% if is_instructor %}
+    {% if is_admin_view and is_instructor %}
     <section class="panel">
       <div class="panel-head">
         <h2>SynovAI read-only workbench</h2>
@@ -20,12 +24,12 @@
     </div>
 
     <div class="t2-tabs" role="tablist">
-      {% if panel.feat_lab_prep == '1' %}<button type="button" class="t2-tab" data-t2-tab="labprep" onclick="t2Switch('labprep')">Lab Prep &amp; PubChem GHS</button>{% endif %}
-      {% if panel.feat_scored == '1' %}<button type="button" class="t2-tab" data-t2-tab="scored" onclick="t2Switch('scored')">Scoring Lens</button>{% endif %}
-      {% if panel.feat_embed == '1' %}<button type="button" class="t2-tab" data-t2-tab="embed" onclick="t2Switch('embed')">Interactive Tree</button>{% endif %}
+      {% if show_lab_prep %}<button type="button" class="t2-tab" data-t2-tab="labprep" onclick="t2Switch('labprep')">Lab Prep &amp; PubChem GHS</button>{% endif %}
+      {% if show_scored %}<button type="button" class="t2-tab" data-t2-tab="scored" onclick="t2Switch('scored')">Scoring Lens</button>{% endif %}
+      {% if show_embed %}<button type="button" class="t2-tab" data-t2-tab="embed" onclick="t2Switch('embed')">Interactive Tree</button>{% endif %}
     </div>
 
-    {% if panel.feat_lab_prep == '1' %}
+    {% if show_lab_prep %}
     <div class="t2-pane" data-t2-pane="labprep" hidden>
       <div class="t2-bar">
         <div class="inline">
@@ -55,7 +59,7 @@
     </div>
     {% endif %}
 
-    {% if panel.feat_scored == '1' %}
+    {% if show_scored %}
     <div class="t2-pane" data-t2-pane="scored" hidden>
       <div class="t2-bar">
         <div class="inline">
@@ -78,7 +82,7 @@
     </div>
     {% endif %}
 
-    {% if panel.feat_embed == '1' %}
+    {% if show_embed %}
     <div class="t2-pane" data-t2-pane="embed" hidden>
       <div class="t2-bar">
         <div class="inline">

@@ -124,9 +124,12 @@ DEFAULT_SETTINGS = {
     "synovai_paused": "0",        # "1" = emergency kill switch: blocks ALL outbound live SynovAI calls
     "poller_paused": "0",         # "1" = pause background job/approval polling only
     "synovai_daily_limit": "0",   # max live SynovAI calls per 24h ("0" = unlimited)
-    "feat_embed": "0",            # "1" = enable embedded interactive SynovAI route tree (requires frame-ancestors)
-    "feat_lab_prep": "1",         # "1" = enable bench-ready lab prep & PubChem GHS safety sheet
-    "feat_scored": "1",           # "1" = enable educational / green route scoring lens
+    "feat_embed_admin": "0",      # "1" = show embedded route tree on instructor detail page
+    "feat_embed_student": "0",    # "1" = show embedded route tree on student status page
+    "feat_lab_prep_admin": "1",   # "1" = show lab prep & PubChem GHS on instructor detail page
+    "feat_lab_prep_student": "1", # "1" = show lab prep & PubChem GHS on student status page
+    "feat_scored_admin": "1",     # "1" = show scoring lens on instructor detail page
+    "feat_scored_student": "1",   # "1" = show scoring lens on student status page
 }
 
 # Filter shortcuts in the control panel.
@@ -156,6 +159,16 @@ class Store:
             for col, decl in MIGRATIONS.items():
                 if col not in have:
                     self._conn.execute(f"ALTER TABLE submissions ADD COLUMN {col} {decl}")
+            # Migrate single-toggle Tier 2 settings (if present) into split admin/student settings once.
+            existing = {r[0]: r[1] for r in self._conn.execute("SELECT key, value FROM settings")}
+            for base in ("feat_embed", "feat_lab_prep", "feat_scored"):
+                if base in existing:
+                    for suffix in ("_admin", "_student"):
+                        if f"{base}{suffix}" not in existing:
+                            self._conn.execute(
+                                "INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)",
+                                (f"{base}{suffix}", existing[base]),
+                            )
 
     def _exec(self, sql: str, args: tuple = ()) -> sqlite3.Cursor:
         with self._lock:

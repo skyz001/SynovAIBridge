@@ -360,14 +360,18 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
 
     @app.post("/admin/tier2-features")
     async def save_tier2_features(request: Request, csrf: str = Form(""),
-                                  feat_embed: str = Form(""), feat_lab_prep: str = Form(""),
-                                  feat_scored: str = Form("")):
+                                  feat_embed_admin: str = Form(""), feat_embed_student: str = Form(""),
+                                  feat_lab_prep_admin: str = Form(""), feat_lab_prep_student: str = Form(""),
+                                  feat_scored_admin: str = Form(""), feat_scored_student: str = Form("")):
         actor = admin_post(request, csrf)
         old = store.get_settings()
         new = {
-            "feat_embed": "1" if feat_embed == "1" else "0",
-            "feat_lab_prep": "1" if feat_lab_prep == "1" else "0",
-            "feat_scored": "1" if feat_scored == "1" else "0",
+            "feat_embed_admin": "1" if feat_embed_admin == "1" else "0",
+            "feat_embed_student": "1" if feat_embed_student == "1" else "0",
+            "feat_lab_prep_admin": "1" if feat_lab_prep_admin == "1" else "0",
+            "feat_lab_prep_student": "1" if feat_lab_prep_student == "1" else "0",
+            "feat_scored_admin": "1" if feat_scored_admin == "1" else "0",
+            "feat_scored_student": "1" if feat_scored_student == "1" else "0",
         }
         changes = []
         for k, v in new.items():
