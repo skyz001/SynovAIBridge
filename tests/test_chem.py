@@ -106,3 +106,34 @@ def test_mismatch_includes_known_structure_name_hint():
     r = chem.check(MO, "procaine", "warn", R, S)
     assert not r.ok and r.name_check == "mismatch"
     assert "Methyl orange" in r.errors[0]
+
+
+def test_auto_fix_replaces_bot_smiles_typo_from_pubchem():
+    def resolver_with_smiles(name):
+        # PubChem knows Indigo carmine (5,5'-disulfonate)
+        smi = "O=C1C(=C2Nc3ccc(S(=O)(=O)[O-])cc3C2=O)Nc2ccc(S(=O)(=O)[O-])cc21.[Na+].[Na+]"
+        mol = _Chem.MolFromSmiles(smi)
+        return chem.NameLookup("found", [_Chem.MolToInchiKey(mol)], [smi])
+
+    # Bot wrote a slightly wrong substituent position (same heavy atom count -> auto-fix!)
+    bot_typo = "O=C1c2cc(S(=O)(=O)[O-])ccc2N/C1=C1/Nc2ccc(S(=O)(=O)[O-])cc2C1=O.[Na+].[Na+]"
+    r = chem.check(bot_typo, "Indigo carmine", "warn", resolver_with_smiles, auto_fix=True)
+    assert r.ok and r.name_check == "auto_fixed"
+    assert any("automatically replaced" in w for w in r.warnings)
+
+    # Bot wrote an unparseable SMILES -> auto-fix directly from PubChem
+    r2 = chem.check("C1CC(", "Indigo carmine", "warn", resolver_with_smiles, auto_fix=True)
+    assert r2.ok and r2.name_check == "auto_fixed" and r2.canonical_smiles
+
+
+def test_auto_fix_does_not_overwrite_large_dye_with_small_abbreviation_solvent():
+    def dcm_resolver(name):
+        mol = _Chem.MolFromSmiles("ClCCl")
+        return chem.NameLookup("found", [_Chem.MolToInchiKey(mol)], ["ClCCl"])
+
+    oled_dye = "O1C(C)=CC(=C(C#N)C#N)C=C1/C=C/c1ccc(N(C)C)cc1"
+    r = chem.check(oled_dye, "DCM", "warn", dcm_resolver, auto_fix=True)
+    assert r.ok and r.name_check == "mismatch"
+    assert r.canonical_smiles != "ClCCl"  # kept the OLED dye, didn't replace with solvent!
+    assert any("kept the bot's structure" in w for w in r.warnings)
+

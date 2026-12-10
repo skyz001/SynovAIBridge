@@ -253,7 +253,7 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
                          "ask for a new block or remove the STUDENT_EMAIL line."])
 
         result = await run_in_threadpool(chem.check, sub.smiles, sub.molecule_name, settings.name_check,
-                                         name_resolver)
+                                         name_resolver, auto_fix=True)
         if not result.ok:
             return fail(result.errors)
 

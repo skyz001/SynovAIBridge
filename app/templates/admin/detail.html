@@ -46,7 +46,7 @@
         <tr><th>SMILES (as sent)</th><td><span class="mono">{{ smi }}</span><br><span class="smiles-tools"><button type="button" class="smbtn" data-copy="{{ smi }}" onclick="copySmiles(this)">Copy SMILES</button><a class="smbtn" href="{{ smi | molview_url }}" target="_blank" rel="noopener">Open in MolView</a></span></td></tr>
         {% if sub.canonical_smiles and sub.canonical_smiles != sub.smiles %}<tr><th>SMILES (bot)</th><td class="mono small">{{ sub.smiles }}</td></tr>{% endif %}
         <tr><th>InChIKey</th><td class="mono small">{{ sub.inchikey or '' }}</td></tr>
-        <tr><th>Name check</th><td>{% if sub.name_check == 'match' %}<span class="pill done">Name matches structure</span>{% else %}<span class="pill queued">{{ sub.name_check or 'n/a' }}</span>{% endif %}</td></tr>
+        <tr><th>Name check</th><td>{% if sub.name_check == 'match' %}<span class="pill done">Name matches structure</span>{% elif sub.name_check == 'auto_fixed' %}<span class="pill done">Auto-corrected from PubChem</span>{% else %}<span class="pill queued">{{ sub.name_check or 'n/a' }}</span>{% endif %}</td></tr>
         <tr><th>Run method</th><td>{{ tool_labels.get(sub.run_tool or 'predict_route', sub.run_tool or 'predict_route') }} (<code>{{ sub.run_tool or 'predict_route' }}</code>)</td></tr>
         {% if (sub.run_tool or 'predict_route') == 'super_sample' and sub.lengths %}
         <tr><th>Lengths swept</th><td class="num">{{ sub.lengths.split(',') | join(', ') }} steps <span class="muted small">(bot: {{ sub.route_steps }})</span>{% if exec_meta and exec_meta.grid_size %}<br><span class="mono small muted">{{ exec_meta.grid_size }} permutations{% if exec_meta.sweeping %} · {{ exec_meta.sweeping }}{% endif %}</span>{% endif %}</td></tr>

@@ -28,7 +28,7 @@
     <table class="mt-4">
       <tr><th>Molecule</th><td><strong>{{ sub.molecule_name }}</strong></td></tr>
       <tr><th>SMILES</th><td><span class="mono">{{ sub.canonical_smiles }}</span><br><span class="smiles-tools"><button type="button" class="smbtn" data-copy="{{ sub.canonical_smiles }}" onclick="copySmiles(this)">Copy SMILES</button><a class="smbtn" href="{{ sub.canonical_smiles | molview_url }}" target="_blank" rel="noopener">Open in MolView</a></span></td></tr>
-      <tr><th>Name check</th><td>{% if sub.name_check == 'match' %}<span class="pill done">Matches name</span>{% elif sub.name_check == 'skipped' %}<span class="pill">Not checked</span>{% else %}<span class="pill queued">Check drawing</span>{% endif %}</td></tr>
+      <tr><th>Name check</th><td>{% if sub.name_check == 'match' %}<span class="pill done">Matches name</span>{% elif sub.name_check == 'auto_fixed' %}<span class="pill done">Auto-corrected from PubChem</span>{% elif sub.name_check == 'skipped' %}<span class="pill">Not checked</span>{% else %}<span class="pill queued">Check drawing</span>{% endif %}</td></tr>
       <tr><th>Group</th><td>{{ sub.bridge_group or sub.synovai_group or sub.block_group }}{% if sub.synovai_group and sub.bridge_group and sub.synovai_group != sub.bridge_group %} <span class="muted small">(SynovAI: {{ sub.synovai_group }})</span>{% endif %}</td></tr>
       <tr><th>Class</th><td>{{ class_name }}</td></tr>
     </table>

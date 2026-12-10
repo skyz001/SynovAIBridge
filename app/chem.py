@@ -26,7 +26,7 @@ from rdkit.Chem.Draw import rdMolDraw2D
 RDLogger.DisableLog("rdApp.*")
 log = logging.getLogger(__name__)
 
-PUBCHEM_URL = "https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/{}/property/InChIKey/JSON"
+PUBCHEM_URL = "https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/{}/property/InChIKey,IsomericSMILES,CanonicalSMILES/JSON"
 PUBCHEM_SYNONYMS_URL = "https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/inchikey/{}/synonyms/JSON"
 PUBCHEM_IUPAC_URL = "https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/inchikey/{}/property/IUPACName/JSON"
 
@@ -35,6 +35,7 @@ PUBCHEM_IUPAC_URL = "https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/inchikey
 class NameLookup:
     status: str  # found | not_found | error
     inchikeys: list[str] = field(default_factory=list)
+    smiles: list[str] = field(default_factory=list)
     detail: str = ""
 
 
@@ -98,9 +99,38 @@ def pubchem_resolver(name: str, timeout: float = 8.0) -> NameLookup:
     try:
         props = r.json()["PropertyTable"]["Properties"]
         keys = sorted({p["InChIKey"] for p in props if p.get("InChIKey")})
+        smis: list[str] = []
+        for p in props:
+            smi = p.get("SMILES") or p.get("IsomericSMILES") or p.get("CanonicalSMILES") or p.get("ConnectivitySMILES")
+            if smi and smi not in smis:
+                smis.append(smi)
     except (ValueError, KeyError, TypeError):
         return NameLookup("error", detail="Unexpected PubChem response")
-    return NameLookup("found", keys) if keys else NameLookup("not_found", detail="No structure for this name")
+    return NameLookup("found", keys, smis) if keys else NameLookup("not_found", detail="No structure for this name")
+
+
+def _main_heavy_atoms(mol) -> int:
+    """Heavy atom count of the largest fragment (ignores counter-ions like Na+ or Cl-)."""
+    p = _parent(mol)
+    return (p if p is not None else mol).GetNumHeavyAtoms()
+
+
+def _apply_mol(res: ChemResult, mol) -> tuple[object, str]:
+    res.canonical_smiles = Chem.MolToSmiles(mol)
+    res.inchikey = Chem.MolToInchiKey(mol) or ""
+    res.formula = rdMolDescriptors.CalcMolFormula(mol)
+    res.svg = mol_svg(mol)
+    parent = _parent(mol)
+    parent_key = (Chem.MolToInchiKey(parent) or "") if parent is not None else ""
+    return parent, parent_key
+
+
+def _first_valid_mol(smiles_list: list[str]):
+    for s in smiles_list:
+        m = Chem.MolFromSmiles(s) if s else None
+        if m is not None and m.GetNumAtoms() > 0:
+            return m
+    return None
 
 
 @dataclass
@@ -112,7 +142,7 @@ class ChemResult:
     inchikey: str = ""
     formula: str = ""
     svg: str = ""
-    name_check: str = "skipped"  # match | stereo_differs | mismatch | unverified | skipped
+    name_check: str = "skipped"  # match | auto_fixed | stereo_differs | mismatch | unverified | skipped
 
 
 def mol_svg(mol, width: int = 360, height: int = 260, background: bool = False) -> str:
@@ -125,19 +155,26 @@ def mol_svg(mol, width: int = 360, height: int = 260, background: bool = False) 
 
 
 def check(smiles: str, name: str, mode: str = "warn", resolver: Optional[NameResolver] = None,
-          structure_resolver: Optional[StructureResolver] = None) -> ChemResult:
+          structure_resolver: Optional[StructureResolver] = None, *, auto_fix: bool = False) -> ChemResult:
     res = ChemResult(ok=False)
     mol = Chem.MolFromSmiles(smiles)
     if mol is None or mol.GetNumAtoms() == 0:
+        if auto_fix and mode != "off":
+            lookup = (resolver or pubchem_resolver)(name)
+            fixed = _first_valid_mol(lookup.smiles) if lookup.status == "found" else None
+            if fixed is not None:
+                _apply_mol(res, fixed)
+                res.name_check = "auto_fixed"
+                res.warnings.append(
+                    f"The bot's SMILES had a syntax error, so SynovAIBridge automatically loaded PubChem's "
+                    f"verified structure for '{name}'. Check the drawing on the left before submitting."
+                )
+                res.ok = True
+                return res
         res.errors.append("The SMILES can't be read as a molecule. Ask the bot to check the SMILES and print a new block.")
         return res
 
-    res.canonical_smiles = Chem.MolToSmiles(mol)
-    res.inchikey = Chem.MolToInchiKey(mol) or ""
-    res.formula = rdMolDescriptors.CalcMolFormula(mol)
-    res.svg = mol_svg(mol)
-    parent = _parent(mol)
-    parent_key = (Chem.MolToInchiKey(parent) or "") if parent is not None else ""
+    parent, parent_key = _apply_mol(res, mol)
     if parent is not None:
         res.warnings.append("The SMILES has more than one piece (for example a salt or counter-ion). Check this is intended.")
 
@@ -171,6 +208,37 @@ def check(smiles: str, name: str, mode: str = "warn", resolver: Optional[NameRes
                 "Check the structure drawing is the exact form you want."
             )
         else:
+            fixed = _first_valid_mol(lookup.smiles) if auto_fix else None
+            if fixed is not None:
+                ha_bot = _main_heavy_atoms(mol)
+                ha_pub = _main_heavy_atoms(fixed)
+                size_ratio = min(ha_bot, ha_pub) / max(ha_bot, ha_pub, 1)
+                if size_ratio >= 0.60:
+                    # Likely a bot SMILES typo (wrong substituent position, ring closure, etc.): auto-fix from PubChem.
+                    res.warnings = [w for w in res.warnings if "more than one piece" not in w]
+                    fixed_parent, _ = _apply_mol(res, fixed)
+                    if fixed_parent is not None:
+                        res.warnings.append("The SMILES has more than one piece (for example a salt or counter-ion). Check this is intended.")
+                    res.name_check = "auto_fixed"
+                    res.warnings.append(
+                        f"The bot's SMILES had a small mismatch for '{name}', so SynovAIBridge automatically "
+                        f"replaced it with PubChem's verified structure for '{name}'. Check the drawing on the left before submitting."
+                    )
+                    res.ok = True
+                    return res
+                # Wildly different sizes (e.g. an abbreviation collision like "DCM" solvent vs OLED dye):
+                # keep the bot's structure in warn mode so students aren't blocked or given the wrong molecule.
+                if mode == "warn":
+                    names_lookup = _structure_names(structure_resolver, [res.inchikey, parent_key])
+                    hint = f" (PubChem knows this structure as '{names_lookup.names[0]}')" if names_lookup.status == "found" and names_lookup.names else ""
+                    res.name_check = "mismatch"
+                    res.warnings.append(
+                        f"PubChem maps the name '{name}' to a much different-sized molecule, so SynovAIBridge kept "
+                        f"the bot's structure{hint}. Verify the drawing on the left is your intended target."
+                    )
+                    res.ok = True
+                    return res
+
             res.name_check = "mismatch"
             names_lookup = _structure_names(structure_resolver, [res.inchikey, parent_key])
             hint = f" (PubChem knows this structure as '{names_lookup.names[0]}')" if names_lookup.status == "found" and names_lookup.names else ""
