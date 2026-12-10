@@ -625,13 +625,26 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         store.audit(actor, "check_student", f"{email}: enrolled ({bridge.mode})")
         return go(request, "/admin/students", f"{email} IS enrolled in SynovAI ({bridge.mode} mode · {summary}).")
 
+    @app.post("/admin/students/group")
+    async def set_student_group(request: Request, csrf: str = Form(""), email: str = Form(""), group: str = Form("")):
+        actor = admin_post(request, csrf)
+        email = email.strip().lower()
+        if not EMAIL_RE.match(email):
+            return go(request, "/admin/students", "Invalid email address.")
+        grp = " ".join(group.split())[:60]
+        store.set_student_group(email, grp, actor)
+        store.audit(actor, "set_student_group", f"{email} -> {grp or '(class default)'}")
+        if grp:
+            return go(request, "/admin/students", f"Assigned {email} to {grp}.")
+        return go(request, "/admin/students", f"Reset {email} to class default group.")
+
     @app.get("/admin/codes")
     async def codes_redirect(request: Request):
         require_admin(request)
         return RedirectResponse("/admin/students", 303)
 
     @app.post("/admin/codes/generate", response_class=HTMLResponse)
-    async def generate_codes(request: Request, csrf: str = Form(""), emails: str = Form("")):
+    async def generate_codes(request: Request, csrf: str = Form(""), emails: str = Form(""), group: str = Form("")):
         actor = admin_post(request, csrf)
         raw = [e.strip().lower() for e in re.split(r"[,\s;]+", emails) if e.strip()]
         seen: list[str] = list(dict.fromkeys(raw))
@@ -647,9 +660,12 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
             if wrong_dom:
                 return render_students(request, status=400,
                                        error=f"Email must end with {format_domains(domain)}: {wrong_dom[0]}")
+        grp = " ".join(group.split())[:60]
         generated: list[tuple[str, str]] = []
         skipped = 0
         for e in seen:
+            if grp:
+                store.set_student_group(e, grp, actor)
             if store.get_access_code(e):
                 skipped += 1
                 continue
@@ -657,8 +673,12 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
             store.set_access_code(e, auth.hash_access_code(code), actor)
             generated.append((e, code))
         if generated:
-            store.audit(actor, "generate_codes", f"{len(generated)} student(s)")
+            store.audit(actor, "generate_codes", f"{len(generated)} student(s)" + (f" ({grp})" if grp else ""))
+        elif grp:
+            store.audit(actor, "set_student_group", f"{len(seen)} student(s) -> {grp}")
         msg = f"Generated {len(generated)} code(s)." + (f" Skipped {skipped} who already have a code." if skipped else "")
+        if grp:
+            msg += f" Assigned to {grp}."
         return render_students(request, generated=generated, msg=msg)
 
     @app.post("/admin/codes/reset", response_class=HTMLResponse)

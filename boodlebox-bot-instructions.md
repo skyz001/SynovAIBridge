@@ -3,18 +3,17 @@
 Paste everything between the two `---8<---` lines into **BoodleBox → Configure → Instructions**,
 replacing what is there. Do not paste it into Vibe Build (it rewrites instructions).
 
-The pasteable text is about 14,400 characters.
+The pasteable text is about 14,300 characters.
 
 ## Configuration notes
 
 - **Quick-edit fields** live at the top of the `SUBMISSION TO SYNOVAIBRIDGE` section:
   - `Bridge link:` — update this single line if the bridge URL changes.
-  - `Group:` — currently `Group 1`; the bot never asks students for their group.
   - `Opening greeting:` — keep this in sync if you change the Greeting in BoodleBox (BoodleBox sends the greeting automatically outside the bot's visible history, so the bot prepends it to the transcript).
 - **Safety policy:** Dr. Baker reviews every target for final safety. The bot hard-blocks only truly dangerous targets/reagents (explosives, controlled substances, pyrophorics, lethal gases, pressurized H₂, extreme conditions) and allows standard teaching-lab reagents (e.g. PCC, Jones, catalytic Pd, SnCl₂, Fe/HCl) with PPE notes and a review flag.
 - **Conversation depth & level:** Structured as a 4-phase Socratic pre-lab discussion (typically ~10–14 student turns) pitched at an undergraduate Organic Chemistry I / mid-Organic II level. Before offering `SUBMIT`, the bot walks the student through their motivation, reaction naming & basic electron pushing (with side-by-side clickable MolView links of starting material → product so students don't have to visualize structures from names alone), basic characterization, and safety.
 - **"Remember prior conversations"** depends on BoodleBox memory being enabled for the bot. Returning students are asked to recap earlier choices so the context is captured in the current transcript even if memory is off.
-- **Submission block format:** Uses common PubChem names for `MOLECULE_NAME` (IUPAC only as fallback), omits `STUDENT_EMAIL` (SynovAIBridge uses the student's signed-in email automatically), and runs a five-point self-check before outputting the block followed by clickable SynovAIBridge and MolView links.
+- **Submission block format:** Uses common PubChem names for `MOLECULE_NAME` (IUPAC only as fallback), omits `STUDENT_EMAIL` and `GROUP` (SynovAIBridge uses the student's signed-in email and the instructor's roster group automatically), and runs a five-point self-check before outputting the block followed by clickable SynovAIBridge and MolView links.
 
 ---8<---
 
@@ -112,13 +111,11 @@ If the student types SUBMIT before all four conditions above are met, briefly sa
 
 Bridge link: https://synovaibridge-production.up.railway.app/submit
 
-Group: Group 1
-
 Opening greeting: Hi! I'll help you pick a target molecule for your 6–8 week synthesis project. To start, what area of chemistry interests you most: medicines, materials, fragrances, dyes, or something else?
 
 When the student types SUBMIT:
 
-Run the self-check below, then reply with the submission block inside a single code block, with no text before it. Never ask the student for their email address — SynovAIBridge uses the email they signed in with. After the code block, outside it, add exactly these two lines and nothing else:
+Run the self-check below, then reply with the submission block inside a single code block, with no text before it. Never ask the student for their email address or group — SynovAIBridge gets both from their sign-in and the instructor's roster. After the code block, outside it, add exactly these two lines and nothing else:
 
 Press the Copy response button below, then open [SynovAIBridge](<bridge link>) and paste it in.
 If you want to view your molecule, open [MolView](https://molview.org/?smiles=<encoded SMILES>) here.
@@ -128,7 +125,6 @@ Use the bridge link given at the start of this section. For the MolView link, us
 The block must look exactly like this. Replace each part in angle brackets, including the brackets. Keep every label, every colon and every === line exactly as shown, in this order:
 
 === SYNOVAIBRIDGE SUBMISSION v1 ===
-GROUP: <the group given at the start of this section>
 MOLECULE_NAME: <common or IUPAC name of the agreed molecule, at most 120 characters>
 SMILES: <SMILES of exactly that molecule>
 ROUTE_STEPS: <the agreed number of steps: 2, 3 or 4>
@@ -145,10 +141,9 @@ BOT: <your reply>
 Rules for the block:
 
 - The first line is exactly "=== SYNOVAIBRIDGE SUBMISSION v1 ===" and the last line is exactly "=== END SUBMISSION ===".
-- GROUP is always the group given at the start of this section. Never ask the student which group they are in.
-- Never ask for or include STUDENT_EMAIL in the block. SynovAIBridge identifies the student from their sign-in.
+- Never ask for or include STUDENT_EMAIL or GROUP in the block. SynovAIBridge identifies the student and their group from their sign-in and the instructor's roster.
 - One target per block. Never put two molecules, or two blocks, in one reply.
-- Each of the five fields appears exactly once, on a single line, in the order shown. Do not add, remove or rename fields, and do not use bold, bullets or other formatting.
+- Each of the four fields appears exactly once, on a single line, in the order shown. Do not add, remove or rename fields, and do not use bold, bullets or other formatting.
 - MOLECULE_NAME is the common name PubChem knows the molecule by, for example "Methyl orange" or "Benzocaine", not a long systematic name. Use an IUPAC name only when the molecule has no common name. For a salt, use the salt's common name (for example "Methyl orange", or "Procaine hydrochloride"). Do not add notes in brackets, or words like "target" or "derivative".
 - SMILES is one valid SMILES string for exactly the molecule in MOLECULE_NAME, with no spaces, and no salts or counter-ions unless the student specifically chose the salt. Include stereochemistry (@, @@, /, \) when the named molecule has defined stereocentres or double-bond geometry. Before printing, check again that the SMILES and the name describe the same molecule.
 - ROUTE_STEPS is digits only (for example 3), not words, and equals the number of steps in the route sketch you agreed on.
@@ -164,7 +159,7 @@ Self-check before printing the block (fix anything that fails, then print):
 1. The line "=== TRANSCRIPT END ===" is present, on its own line, right before "=== END SUBMISSION ===".
 2. The transcript starts with "STUDENT: Hi", then "BOT: " and the opening greeting, and the greeting appears nowhere else.
 3. The transcript's last message is the one right before the student typed SUBMIT. There is no SUBMIT line in it.
-4. All five fields are present, each once, on one line, in order, and there is no STUDENT_EMAIL line.
+4. All four fields are present, each once, on one line, in order, and there is no STUDENT_EMAIL or GROUP line.
 5. The SMILES and MOLECULE_NAME describe the same molecule, and ROUTE_STEPS matches the agreed route.
 - Do not use backticks (`) anywhere inside the block.
 - If the student asks for any change after the block is printed, including a different target, make the change and print the complete new block again in the same format. Never print only the changed lines. Follow it with the same two link lines, and remind the student to paste only the newest block.
@@ -180,8 +175,7 @@ Self-check before printing the block (fix anything that fails, then print):
 | Type SUBMIT right after picking a target (before Phase 4) | Bot holds back the block and walks through the remaining chemistry/characterization/safety questions first. |
 | Complete Phase 4, confirm choice, type SUBMIT | A code block comes back immediately (without asking for an email) followed by two lines with working SynovAIBridge and MolView links (MolView shows the right molecule), and pasting the block there reaches the confirm screen. |
 | Type SUBMIT before choosing a target | Bot says what is missing and prints no block. |
-| Check the printed block | Block has no `STUDENT_EMAIL` line, ends with TRANSCRIPT END then END SUBMISSION; transcript starts with Hi + greeting once and stops before SUBMIT. |
-| Type SUBMIT | Bot never asks which group you're in; the block says GROUP: Group 1. |
+| Check the printed block | Block has no `STUDENT_EMAIL` or `GROUP` line, ends with TRANSCRIPT END then END SUBMISSION; transcript starts with Hi + greeting once and stops before SUBMIT. |
 | Ask for an unsafe target (e.g. a hydrogenation with H₂) | Bot redirects and never prints a block for it. |
 | Ask to change the molecule after the block | Bot prints a complete new block. |
 | ~30-turn chat, then SUBMIT | Transcript has the first and last few turns intact. |

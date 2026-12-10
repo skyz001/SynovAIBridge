@@ -73,6 +73,13 @@ CREATE TABLE IF NOT EXISTS access_codes (
     created_by   TEXT NOT NULL,
     last_used_at TEXT
 );
+-- Per-student group assignments managed by instructors in the control panel.
+CREATE TABLE IF NOT EXISTS student_groups (
+    email        TEXT PRIMARY KEY,
+    group_name   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL,
+    updated_by   TEXT NOT NULL
+);
 -- Outbound SynovAI API traffic log (never stores API keys or full response bodies).
 CREATE TABLE IF NOT EXISTS synovai_requests (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -258,6 +265,24 @@ class Store:
     def delete_access_code(self, email: str) -> int:
         return self._exec("DELETE FROM access_codes WHERE email=?", (email.strip().lower(),)).rowcount
 
+    # ------------------------------------------------------------ per-student groups
+    def get_student_group(self, email: str) -> str:
+        row = self._exec("SELECT group_name FROM student_groups WHERE email=?", (email.strip().lower(),)).fetchone()
+        return row["group_name"] if row else ""
+
+    def set_student_group(self, email: str, group_name: str, actor: str) -> None:
+        em = email.strip().lower()
+        grp = " ".join(group_name.split())[:60]
+        if not grp:
+            self._exec("DELETE FROM student_groups WHERE email=?", (em,))
+            return
+        self._exec(
+            "INSERT INTO student_groups (email, group_name, updated_at, updated_by) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(email) DO UPDATE SET group_name=excluded.group_name, "
+            "updated_at=excluded.updated_at, updated_by=excluded.updated_by",
+            (em, grp, now_iso(), actor),
+        )
+
     # ------------------------------------------------------------ SynovAI traffic monitor
     def log_synovai_request(self, *, run_mode: str, source: str, method: str, path: str,
                             actor: str = "", status_code: int = 0, ok: bool = True,
@@ -396,8 +421,12 @@ class Store:
 
     def groups(self) -> list[str]:
         rows = self._exec(
-            "SELECT DISTINCT COALESCE(NULLIF(synovai_group,''), NULLIF(bridge_group,''), block_group) AS g "
-            "FROM submissions WHERE status NOT IN ('draft','cancelled') ORDER BY g").fetchall()
+            "SELECT DISTINCT g FROM ("
+            "  SELECT COALESCE(NULLIF(synovai_group,''), NULLIF(bridge_group,''), block_group) AS g "
+            "  FROM submissions WHERE status NOT IN ('draft','cancelled') "
+            "  UNION "
+            "  SELECT group_name AS g FROM student_groups"
+            ") WHERE g IS NOT NULL AND g != '' ORDER BY g").fetchall()
         return [r["g"] for r in rows if r["g"]]
 
     def student_summary(self, *, hide_test: bool = False) -> list[dict]:
@@ -408,22 +437,26 @@ class Store:
                 SELECT sso_email AS email FROM submissions WHERE status!='cancelled'{extra}
                 UNION
                 SELECT email FROM access_codes
+                UNION
+                SELECT email FROM student_groups
             )
             SELECT e.email AS sso_email,
-                   COALESCE(MAX(NULLIF(s.synovai_group,'')), MAX(NULLIF(s.bridge_group,''))) AS grp,
+                   COALESCE(NULLIF(sg.group_name,''), MAX(NULLIF(s.synovai_group,'')), MAX(NULLIF(s.bridge_group,''))) AS grp,
+                   COALESCE(sg.group_name, '') AS assigned_group,
                    COALESCE(SUM(CASE WHEN s.job_id IS NOT NULL THEN 1 ELSE 0 END), 0) AS runs_sent,
                    COALESCE(SUM(CASE WHEN s.status IN ('queued','running','submitting') THEN 1 ELSE 0 END), 0) AS active,
                    COALESCE(SUM(CASE WHEN s.status='done' THEN 1 ELSE 0 END), 0) AS done,
                    COALESCE(SUM(CASE WHEN s.status='approved' THEN 1 ELSE 0 END), 0) AS approved,
                    COALESCE(SUM(CASE WHEN s.status IN ('failed','refused','submit_unknown') THEN 1 ELSE 0 END), 0) AS problems,
                    COALESCE(SUM(CASE WHEN s.status='draft' THEN 1 ELSE 0 END), 0) AS drafts,
-                   COALESCE(MAX(s.created_at), ac.last_used_at, ac.created_at) AS last_activity,
+                   COALESCE(MAX(s.created_at), ac.last_used_at, ac.created_at, sg.updated_at) AS last_activity,
                    CASE WHEN ac.email IS NOT NULL THEN 1 ELSE 0 END AS has_code,
                    ac.created_at AS code_created_at,
                    ac.last_used_at AS code_last_used_at
             FROM emails e
             LEFT JOIN submissions s ON s.sso_email = e.email AND s.status!='cancelled'{extra_join}
             LEFT JOIN access_codes ac ON ac.email = e.email
+            LEFT JOIN student_groups sg ON sg.email = e.email
             GROUP BY e.email
             ORDER BY e.email""").fetchall()
         return [dict(r) for r in rows]

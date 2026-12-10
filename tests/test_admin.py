@@ -268,6 +268,21 @@ def test_backup_hide_test_and_purge(env, tmp_path):
     assert {"export_db", "purge_test", "purge_all"} <= set(actions)
 
 
+def test_per_student_group_assignment(env):
+    c, app, *_ = env
+    pcsrf = login(c, PROF)
+    c.post("/admin/settings", data={"csrf": pcsrf, "current_group": "Group 1", "group_mismatch": "block"})
+    c.post("/admin/students/group", data={"csrf": pcsrf, "email": "group2student@huntington.edu", "group": "Group 2"})
+    assert app.state.store.get_student_group("group2student@huntington.edu") == "Group 2"
+
+    # Student assigned to Group 2 matches SynovAI's Group 2 even though class default is Group 1
+    csrf = login(c, "group2student@huntington.edu")
+    r = paste(c, csrf, make_block(email=None, group=None))
+    assert "/confirm/" in str(r.url)
+    sid = sub_id(r)
+    assert app.state.store.get(sid)["bridge_group"] == "Group 2"
+
+
 def test_db_persistent_flag():
     from app.config import Settings
     assert Settings().db_persistent  # local runs never warn

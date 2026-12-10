@@ -229,14 +229,15 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
             pre = await bridge.client_for(mode).get_projects(email, source="submit_precheck")
         except SynovAIError as exc:
             return fail([STUDENT_HINTS.get(exc.code, exc.message)])
-        errors, warnings, projects = check_precheck(pre, panel["current_group"], sub.route_steps,
+        expected_group = store.get_student_group(email) or panel["current_group"]
+        errors, warnings, projects = check_precheck(pre, expected_group, sub.route_steps,
                                                     panel["group_mismatch"], tool=tool)
         if errors:
             return fail(errors)
 
         sub_id = store.create_draft(
             sso_email=email, block_email=sub.student_email, block_group=sub.group, run_mode=mode,
-            run_tool=tool, bridge_group=panel["current_group"],
+            run_tool=tool, bridge_group=expected_group,
             synovai_group=(projects[0].get("group") or {}).get("name"),
             molecule_name=sub.molecule_name, smiles=sub.smiles,
             canonical_smiles=result.canonical_smiles, inchikey=result.inchikey, formula=result.formula,
