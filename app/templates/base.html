@@ -12,10 +12,12 @@
 {% block head %}{% endblock %}
 </head>
 <body>
+{% if email %}
 {% if mode == 'mock' %}
 <div class="mode-strip"><span class="led" aria-hidden="true"></span><span>TEST MODE{% if settings.sso_mode == 'dev' %} · TEST SIGN-IN{% endif %} · SynovAI not connected, runs are simulated (<a href="/dev/mock">test controls</a>)</span></div>
 {% elif settings.sso_mode == 'dev' %}
 <div class="mode-strip live"><span class="led" aria-hidden="true"></span><span>PUBLISH MODE · <strong>runs go to the real SynovAI</strong> · test sign-in (invited emails only)</span></div>
+{% endif %}
 {% endif %}
 <header class="topbar">
   <a href="/" class="brand">
@@ -28,14 +30,14 @@
     <span>SynovAIBridge</span>
     <span class="brand-sub">SYNTHESIS CONSOLE</span>
   </a>
+  {% if email %}
   <div class="topbar-right">
     <span class="topbar-status{% if mode == 'live' %} live{% endif %}"><span class="led" aria-hidden="true"></span>{{ 'LIVE' if mode == 'live' else 'MOCK' }}</span>
-    {% if email %}
     <span class="topbar-email">{{ email }}</span>
     {% if is_instructor %}<a href="/admin" class="topbar-link">Control panel</a>{% endif %}
     <form method="post" action="/logout"><button class="topbar-signout">Sign out</button></form>
-    {% endif %}
   </div>
+  {% endif %}
 </header>
 <main class="shell {% block main_class %}{% endblock %}">{% block body %}{% endblock %}</main>
 <script>
