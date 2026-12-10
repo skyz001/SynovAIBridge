@@ -24,7 +24,7 @@ from .config import Settings, load_settings
 from .mode import MODE_LABELS, Bridge
 from .parse import ParseError, parse_block
 from .store import Store, now_iso
-from .synovai import RUN_TOOLS, TOOL_LABELS, MockBackend, SynovAIError
+from .synovai import RUN_TOOLS, SCORING_PROFILES, SCORING_PROFILE_IDS, TOOL_LABELS, MockBackend, SynovAIError
 
 log = logging.getLogger("synovaibridge")
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -115,7 +115,8 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
         ctx.setdefault("panel", store.get_settings())
         mode = bridge.mode
         ctx.update(mode=mode, mode_label=MODE_LABELS[mode], live_blocked=bridge.live_blocked,
-                   tool_labels=TOOL_LABELS)
+                   tool_labels=TOOL_LABELS, scoring_profiles=SCORING_PROFILES,
+                   has_read_key=bool(bridge.read_key()))
         ctx.update(request=request, email=auth.current_email(request), settings=settings,
                    is_instructor=auth.is_instructor(request), labels=STATUS_LABELS,
                    csrf=auth.csrf_token(request) if auth.current_email(request) else "")
@@ -397,6 +398,153 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
         if svg is None:
             raise HTTPException(404, "Unreadable structure")
         return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "private, max-age=86400"})
+
+    # ------------------------------------------------------------ Tier 2 read-only SynovAI endpoints (toggleable)
+    def _tier2_ready(sub: dict, setting_key: str):
+        if store.setting(setting_key) != "1":
+            raise HTTPException(404, "This feature is turned off.")
+        if sub["status"] not in ("done", "approved") or not sub.get("job_id"):
+            return None, None, "Routes must be completed in SynovAI before using this tool."
+        run_mode = sub.get("run_mode") or "mock"
+        client = bridge.read_client_for(run_mode)
+        if client is None:
+            return None, run_mode, (
+                "No SynovAI read-only API key is configured. An instructor can add one under "
+                "Overview → SynovAI read-only key (or set SYNOVAI_READ_KEY)."
+            )
+        return client, run_mode, ""
+
+    @app.post("/submissions/{sub_id}/embed")
+    async def submission_embed(request: Request, sub_id: int, csrf: str = Form("")):
+        sub = own(request, sub_id)
+        auth.check_csrf(request, csrf)
+        actor = auth.current_email(request) or ""
+        client, run_mode, err_msg = _tier2_ready(sub, "feat_embed")
+        if err_msg:
+            return JSONResponse({"ok": False, "error": err_msg}, status_code=400, headers={"Cache-Control": "no-store"})
+        try:
+            resp = await client.create_embed(sub["job_id"], expires_in_seconds=3600,
+                                             source="tier2_embed", actor=actor)
+        except SynovAIError as exc:
+            return JSONResponse({"ok": False, "error": exc.message, "code": exc.code},
+                                status_code=502 if exc.http_status >= 500 else 400,
+                                headers={"Cache-Control": "no-store"})
+        # Never log embed_url (the query token authorizes access to this job).
+        return JSONResponse({
+            "ok": True,
+            "embed_url": resp.get("embed_url") or "",
+            "expires_at": resp.get("expires_at") or "",
+            "is_mock": run_mode == "mock",
+        }, headers={"Cache-Control": "no-store"})
+
+    async def _fetch_lab_prep(sub: dict, route: int, actor: str) -> tuple[Optional[dict], str]:
+        client, run_mode, err_msg = _tier2_ready(sub, "feat_lab_prep")
+        if err_msg:
+            return None, err_msg
+        route = max(1, min(200, int(route)))
+        ckey = ("lab_prep", run_mode, sub["job_id"], route)
+        cached = bridge.get_tier2_cache(ckey, max_age=600.0)
+        if cached is not None:
+            return cached, ""
+        try:
+            resp = await client.get_lab_prep(sub["job_id"], route=route, source="tier2_lab_prep", actor=actor)
+        except SynovAIError as exc:
+            return None, exc.message
+        data = resp.get("data") if isinstance(resp.get("data"), dict) else resp
+        data = dict(data)
+        # Enrich shopping list entries with common names/formulas while preserving original SMILES.
+        raw_shop = data.get("shopping_list") if isinstance(data.get("shopping_list"), dict) else {}
+        enriched_shop = {}
+        for cat in ("reagents", "solvents", "catalysts"):
+            items = []
+            for entry in raw_shop.get(cat) or []:
+                if isinstance(entry, str):
+                    items.append(explain.chem_label(entry))
+                elif isinstance(entry, dict):
+                    smi = entry.get("smiles") or ""
+                    lab = explain.chem_label(smi) if smi else {"smiles": "", "name": "", "formula": ""}
+                    items.append({
+                        "smiles": smi,
+                        "name": entry.get("name") or lab["name"],
+                        "formula": entry.get("formula") or lab["formula"],
+                    })
+            enriched_shop[cat] = items
+        data["shopping_list_enriched"] = enriched_shop
+        bridge.set_tier2_cache(ckey, data)
+        return data, ""
+
+    @app.get("/submissions/{sub_id}/lab-prep.json")
+    async def submission_lab_prep_json(request: Request, sub_id: int, route: int = 1):
+        sub = own(request, sub_id)
+        actor = auth.current_email(request) or ""
+        data, err_msg = await _fetch_lab_prep(sub, route, actor)
+        if err_msg:
+            return JSONResponse({"ok": False, "error": err_msg}, status_code=400, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"ok": True, "data": data}, headers={"Cache-Control": "no-store"})
+
+    @app.get("/submissions/{sub_id}/lab-prep.csv")
+    async def submission_lab_prep_csv(request: Request, sub_id: int, route: int = 1):
+        sub = own(request, sub_id)
+        actor = auth.current_email(request) or ""
+        data, err_msg = await _fetch_lab_prep(sub, route, actor)
+        if err_msg:
+            raise HTTPException(400, err_msg)
+        csv_body = str(data.get("reagent_csv") or "")
+        fname = f"lab-prep-sub{sub_id}-route{max(1, int(route))}.csv"
+        return Response(csv_body, media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{fname}"', "Cache-Control": "no-store"})
+
+    @app.get("/submissions/{sub_id}/lab-prep.md")
+    async def submission_lab_prep_md(request: Request, sub_id: int, route: int = 1):
+        sub = own(request, sub_id)
+        actor = auth.current_email(request) or ""
+        data, err_msg = await _fetch_lab_prep(sub, route, actor)
+        if err_msg:
+            raise HTTPException(400, err_msg)
+        parts = [
+            f"# Lab Prep Packet — {sub['molecule_name']} (Submission #{sub_id}, Route {data.get('route_index', route)})",
+            f"Target SMILES: `{data.get('target_smiles') or sub.get('canonical_smiles') or sub['smiles']}`",
+            "",
+            "---",
+            "## Bench Procedure",
+            str(data.get("procedure_markdown") or "_No procedure returned._"),
+            "",
+            "---",
+            str(data.get("hazards_markdown") or "## Hazards\n_No hazard sheet returned._"),
+            "",
+            "---",
+            "## Green Chemistry Summary",
+            str(data.get("green_summary_markdown") or "_No green summary returned._"),
+        ]
+        fname = f"lab-prep-sub{sub_id}-route{max(1, int(route))}.md"
+        return Response("\n".join(parts) + "\n", media_type="text/markdown; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{fname}"', "Cache-Control": "no-store"})
+
+    @app.get("/submissions/{sub_id}/scored.json")
+    async def submission_scored_json(request: Request, sub_id: int, profile: str = "educational",
+                                     exclude_reaction_type: str = "", max_hazard: str = ""):
+        sub = own(request, sub_id)
+        actor = auth.current_email(request) or ""
+        client, run_mode, err_msg = _tier2_ready(sub, "feat_scored")
+        if err_msg:
+            return JSONResponse({"ok": False, "error": err_msg}, status_code=400, headers={"Cache-Control": "no-store"})
+        prof = profile if profile in SCORING_PROFILE_IDS else "educational"
+        haz = max_hazard if max_hazard in ("warning", "danger") else ""
+        excl = [x.strip() for x in exclude_reaction_type.split(",") if x.strip()][:10]
+        ckey = ("scored", run_mode, sub["job_id"], prof, tuple(excl), haz)
+        cached = bridge.get_tier2_cache(ckey, max_age=600.0)
+        if cached is not None:
+            return JSONResponse({"ok": True, "data": cached}, headers={"Cache-Control": "no-store"})
+        try:
+            resp = await client.get_scored(sub["job_id"], profile=prof, exclude_reaction_type=excl,
+                                           max_hazard=haz, source="tier2_scored", actor=actor)
+        except SynovAIError as exc:
+            return JSONResponse({"ok": False, "error": exc.message, "code": exc.code},
+                                status_code=502 if exc.http_status >= 500 else 400,
+                                headers={"Cache-Control": "no-store"})
+        data = resp.get("data") if isinstance(resp.get("data"), dict) else resp
+        bridge.set_tier2_cache(ckey, data)
+        return JSONResponse({"ok": True, "data": data}, headers={"Cache-Control": "no-store"})
 
     admin.add_routes(app, store=store, bridge=bridge, settings=settings, render=render, svg=_svg,
                      poller_status=poller_status, labels=STATUS_LABELS)

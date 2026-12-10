@@ -1,0 +1,414 @@
+{# Optional read-only SynovAI tools (Features 5, 6, 7), each toggled independently on Overview. #}
+{% set any_t2 = (panel.feat_embed == '1' or panel.feat_lab_prep == '1' or panel.feat_scored == '1') %}
+{% set t2_ready = ((sub.run_mode or 'mock') == 'mock') or has_read_key %}
+{% if any_t2 and sub.job_id and sub.status in ('done', 'approved') %}
+  {% if not t2_ready %}
+    {% if is_instructor %}
+    <section class="panel">
+      <div class="panel-head">
+        <h2>SynovAI read-only workbench</h2>
+        <span class="pill">KEY REQUIRED</span>
+      </div>
+      <p class="muted small">Add a free read-only API key on <a href="/admin#read-key">Overview → SynovAI read-only key</a> to use Lab Prep &amp; PubChem GHS, Educational/Green Scoring, or Embedded Route Trees on live runs.</p>
+    </section>
+    {% endif %}
+  {% else %}
+  <section class="panel tier2-panel" id="tier2-workbench" data-sub-id="{{ sub.id }}" data-csrf="{{ csrf }}">
+    <div class="panel-head">
+      <h2>SynovAI workbench</h2>
+      <span class="mono small muted">READ-ONLY · ON DEMAND</span>
+    </div>
+
+    <div class="t2-tabs" role="tablist">
+      {% if panel.feat_lab_prep == '1' %}<button type="button" class="t2-tab" data-t2-tab="labprep" onclick="t2Switch('labprep')">Lab Prep &amp; PubChem GHS</button>{% endif %}
+      {% if panel.feat_scored == '1' %}<button type="button" class="t2-tab" data-t2-tab="scored" onclick="t2Switch('scored')">Scoring Lens</button>{% endif %}
+      {% if panel.feat_embed == '1' %}<button type="button" class="t2-tab" data-t2-tab="embed" onclick="t2Switch('embed')">Interactive Tree</button>{% endif %}
+    </div>
+
+    {% if panel.feat_lab_prep == '1' %}
+    <div class="t2-pane" data-t2-pane="labprep" hidden>
+      <div class="t2-bar">
+        <div class="inline">
+          <label class="field-label inline-label" for="t2-lp-route">Route</label>
+          <select id="t2-lp-route" class="route-sort-select" onchange="t2SyncPrepDownloads()">
+            {% set rcount = (routes.total if routes and routes.total else 1) %}
+            {% for i in range(1, rcount + 1) %}<option value="{{ i }}">Route {{ i }}</option>{% endfor %}
+          </select>
+          <button type="button" class="btn-sm" onclick="t2LoadLabPrep()">Load Lab Prep &amp; GHS</button>
+        </div>
+        <div class="inline">
+          <a id="t2-lp-csv" class="btn-sm" href="/submissions/{{ sub.id }}/lab-prep.csv?route=1">Download Reagent CSV</a>
+          <a id="t2-lp-md" class="btn-sm" href="/submissions/{{ sub.id }}/lab-prep.md?route=1">Download Packet (.md)</a>
+        </div>
+      </div>
+      <div id="t2-lp-status" class="muted small mt-2">Click <em>Load Lab Prep &amp; GHS</em> to pull SynovAI's bench procedure, reagent shopping list, and sourced PubChem GHS hazard table.</div>
+      <div id="t2-lp-out" class="mt-3" hidden>
+        <div class="t2-subtabs">
+          <button type="button" class="btn-sm t2-subtab on" data-lp-sub="hazards" onclick="t2LpSub('hazards')">PubChem GHS Hazards</button>
+          <button type="button" class="btn-sm t2-subtab" data-lp-sub="proc" onclick="t2LpSub('proc')">Bench Procedure</button>
+          <button type="button" class="btn-sm t2-subtab" data-lp-sub="shop" onclick="t2LpSub('shop')">Green &amp; Shopping List</button>
+        </div>
+        <div id="t2-lp-hazards" class="t2-md-box mt-3"></div>
+        <div id="t2-lp-proc" class="t2-md-box mt-3" hidden></div>
+        <div id="t2-lp-shop" class="t2-md-box mt-3" hidden></div>
+      </div>
+    </div>
+    {% endif %}
+
+    {% if panel.feat_scored == '1' %}
+    <div class="t2-pane" data-t2-pane="scored" hidden>
+      <div class="t2-bar">
+        <div class="inline">
+          <label class="field-label inline-label" for="t2-sc-prof">Profile</label>
+          <select id="t2-sc-prof" class="route-sort-select">
+            {% for pid, pname in scoring_profiles %}<option value="{{ pid }}" {% if pid == 'educational' %}selected{% endif %}>{{ pname }}</option>{% endfor %}
+          </select>
+          <label class="field-label inline-label" for="t2-sc-haz">Max hazard</label>
+          <select id="t2-sc-haz" class="route-sort-select">
+            <option value="">Any hazard</option>
+            <option value="danger">Exclude GHS Danger</option>
+            <option value="warning">Exclude Warning &amp; Danger</option>
+          </select>
+          <input id="t2-sc-excl" class="input-sm route-sort-select" type="text" placeholder="Exclude reaction (e.g. hydrogenation)" aria-label="Exclude reaction type">
+          <button type="button" class="btn-sm" onclick="t2LoadScored()">Score routes</button>
+        </div>
+      </div>
+      <div id="t2-sc-status" class="muted small mt-2">Choose a scoring profile (such as <strong>Educational</strong> or <strong>Green chemistry</strong>) and click <em>Score routes</em>.</div>
+      <div id="t2-sc-out" class="mt-3" hidden></div>
+    </div>
+    {% endif %}
+
+    {% if panel.feat_embed == '1' %}
+    <div class="t2-pane" data-t2-pane="embed" hidden>
+      <div class="t2-bar">
+        <div class="inline">
+          <button type="button" class="btn-sm" onclick="t2LoadEmbed()">Load interactive SynovAI tree</button>
+          <button type="button" class="btn-sm" id="t2-emb-close" onclick="t2CloseEmbed()" hidden>Close embed</button>
+        </div>
+        <span id="t2-emb-exp" class="mono small muted"></span>
+      </div>
+      <div id="t2-emb-status" class="muted small mt-2">Mints a signed 1-hour embed URL directly from SynovAI so you can pan and inspect the route tree without a second login.</div>
+      <div id="t2-emb-wrap" class="t2-embed-wrap mt-3" hidden></div>
+    </div>
+    {% endif %}
+  </section>
+
+  <script>
+  (function(){
+    var root = document.getElementById("tier2-workbench");
+    if(!root) return;
+    var subId = root.dataset.subId;
+    var csrf = root.dataset.csrf;
+
+    function el(tag, cls, txt){
+      var n = document.createElement(tag);
+      if(cls) n.className = cls;
+      if(txt !== undefined && txt !== null) n.textContent = txt;
+      return n;
+    }
+
+    // Safe DOM-based Markdown renderer (headings, lists, tables, bold, https links; zero innerHTML).
+    function appendInline(parent, text){
+      var re = /(https?:\/\/[^\s)]+)|(\*\*[^*]+\*\*)|(`[^`]+`)/g;
+      var last = 0, m;
+      while((m = re.exec(text)) !== null){
+        if(m.index > last) parent.appendChild(document.createTextNode(text.slice(last, m.index)));
+        if(m[1]){
+          var a = document.createElement("a");
+          a.href = m[1];
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.textContent = m[1];
+          parent.appendChild(a);
+        } else if(m[2]){
+          var b = document.createElement("strong");
+          b.textContent = m[2].slice(2, -2);
+          parent.appendChild(b);
+        } else if(m[3]){
+          var c = document.createElement("code");
+          c.textContent = m[3].slice(1, -1);
+          parent.appendChild(c);
+        }
+        last = m.index + m[0].length;
+      }
+      if(last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+    }
+
+    function renderMd(container, md){
+      container.innerHTML = "";
+      var lines = String(md || "").replace(/\r\n/g, "\n").split("\n");
+      var i = 0;
+      while(i < lines.length){
+        var line = lines[i].trim();
+        if(!line){ i++; continue; }
+        // Markdown table
+        if(line.charAt(0) === "|" && i + 1 < lines.length && lines[i + 1].trim().indexOf("|") === 0 && lines[i + 1].indexOf("---") >= 0){
+          var wrap = el("div", "scroll mb-3");
+          var tbl = el("table", "list");
+          var headers = line.split("|").map(function(s){ return s.trim(); }).filter(Boolean);
+          var thead = document.createElement("thead");
+          var hr = document.createElement("tr");
+          headers.forEach(function(h){ hr.appendChild(el("th", "", h)); });
+          thead.appendChild(hr); tbl.appendChild(thead);
+          var tbody = document.createElement("tbody");
+          i += 2;
+          while(i < lines.length && lines[i].trim().charAt(0) === "|"){
+            var cells = lines[i].trim().split("|").map(function(s){ return s.trim(); }).filter(Boolean);
+            var tr = document.createElement("tr");
+            cells.forEach(function(c){
+              var td = document.createElement("td");
+              appendInline(td, c);
+              tr.appendChild(td);
+            });
+            tbody.appendChild(tr);
+            i++;
+          }
+          tbl.appendChild(tbody); wrap.appendChild(tbl); container.appendChild(wrap);
+          continue;
+        }
+        // Headings
+        var hm = line.match(/^(#{1,4})\s+(.*)$/);
+        if(hm){
+          var h = el(hm[1].length <= 2 ? "h4" : "h5", "t2-md-h");
+          appendInline(h, hm[2]);
+          container.appendChild(h);
+          i++; continue;
+        }
+        // Bullet list
+        if(/^[-*]\s+/.test(line)){
+          var ul = el("ul", "t2-md-ul");
+          while(i < lines.length && /^[-*]\s+/.test(lines[i].trim())){
+            var li = document.createElement("li");
+            appendInline(li, lines[i].trim().replace(/^[-*]\s+/, ""));
+            ul.appendChild(li);
+            i++;
+          }
+          container.appendChild(ul);
+          continue;
+        }
+        var p = el("p", "small");
+        appendInline(p, line);
+        container.appendChild(p);
+        i++;
+      }
+    }
+
+    window.t2Switch = function(name){
+      root.querySelectorAll(".t2-tab").forEach(function(b){ b.classList.toggle("on", b.dataset.t2Tab === name); });
+      root.querySelectorAll(".t2-pane").forEach(function(p){ p.hidden = (p.dataset.t2Pane !== name); });
+    };
+    var firstTab = root.querySelector(".t2-tab");
+    if(firstTab) t2Switch(firstTab.dataset.t2Tab);
+
+    window.t2SyncPrepDownloads = function(){
+      var sel = document.getElementById("t2-lp-route");
+      var r = sel ? sel.value : "1";
+      var csvA = document.getElementById("t2-lp-csv");
+      var mdA = document.getElementById("t2-lp-md");
+      if(csvA) csvA.href = "/submissions/" + subId + "/lab-prep.csv?route=" + encodeURIComponent(r);
+      if(mdA) mdA.href = "/submissions/" + subId + "/lab-prep.md?route=" + encodeURIComponent(r);
+    };
+
+    window.t2LpSub = function(which){
+      root.querySelectorAll(".t2-subtab").forEach(function(b){ b.classList.toggle("on", b.dataset.lpSub === which); });
+      ["hazards", "proc", "shop"].forEach(function(k){
+        var box = document.getElementById("t2-lp-" + k);
+        if(box) box.hidden = (k !== which);
+      });
+    };
+
+    window.t2LoadLabPrep = function(){
+      var sel = document.getElementById("t2-lp-route");
+      var r = sel ? sel.value : "1";
+      var st = document.getElementById("t2-lp-status");
+      var out = document.getElementById("t2-lp-out");
+      t2SyncPrepDownloads();
+      st.textContent = "Loading Lab Prep & PubChem GHS sheet for Route " + r + "…";
+      st.className = "muted small mt-2";
+      fetch("/submissions/" + subId + "/lab-prep.json?route=" + encodeURIComponent(r), {credentials: "same-origin"})
+        .then(function(res){ return res.json(); })
+        .then(function(body){
+          if(!body.ok){
+            st.textContent = body.error || "Failed to load Lab Prep.";
+            st.className = "status-closed small mt-2";
+            out.hidden = true;
+            return;
+          }
+          var d = body.data || {};
+          st.textContent = "Loaded Route " + (d.route_index || r) + " (" + (d.step_count || "?") + " steps).";
+          st.className = "mono small muted mt-2";
+          renderMd(document.getElementById("t2-lp-hazards"), d.hazards_markdown || "No GHS hazards returned.");
+          renderMd(document.getElementById("t2-lp-proc"), d.procedure_markdown || "No procedure returned.");
+
+          var shopBox = document.getElementById("t2-lp-shop");
+          shopBox.innerHTML = "";
+          if(d.green_summary_markdown){
+            shopBox.appendChild(el("h4", "t2-md-h", "Green chemistry summary"));
+            var gm = el("div", "mb-3");
+            renderMd(gm, d.green_summary_markdown);
+            shopBox.appendChild(gm);
+          }
+          var shop = d.shopping_list_enriched || {};
+          [["Reagents", shop.reagents], ["Solvents", shop.solvents], ["Catalysts", shop.catalysts]].forEach(function(pair){
+            if(!pair[1] || !pair[1].length) return;
+            shopBox.appendChild(el("h4", "t2-md-h", pair[0] + " (" + pair[1].length + ")"));
+            var row = el("div", "inline mb-3");
+            pair[1].forEach(function(it){
+              var pill = el("span", "pill", it.name || it.formula || it.smiles);
+              if(it.smiles) pill.title = it.smiles;
+              row.appendChild(pill);
+            });
+            shopBox.appendChild(row);
+          });
+          out.hidden = false;
+          t2LpSub("hazards");
+        })
+        .catch(function(){
+          st.textContent = "Network error loading Lab Prep.";
+          st.className = "status-closed small mt-2";
+        });
+    };
+
+    window.t2LoadScored = function(){
+      var prof = document.getElementById("t2-sc-prof").value;
+      var haz = document.getElementById("t2-sc-haz").value;
+      var excl = document.getElementById("t2-sc-excl").value.trim();
+      var st = document.getElementById("t2-sc-status");
+      var out = document.getElementById("t2-sc-out");
+      st.textContent = "Scoring routes under '" + prof + "' profile…";
+      st.className = "muted small mt-2";
+      var q = "profile=" + encodeURIComponent(prof);
+      if(haz) q += "&max_hazard=" + encodeURIComponent(haz);
+      if(excl) q += "&exclude_reaction_type=" + encodeURIComponent(excl);
+      fetch("/submissions/" + subId + "/scored.json?" + q, {credentials: "same-origin"})
+        .then(function(res){ return res.json(); })
+        .then(function(body){
+          if(!body.ok){
+            st.textContent = body.error || "Scoring failed.";
+            st.className = "status-closed small mt-2";
+            out.hidden = true;
+            return;
+          }
+          var d = body.data || {};
+          var ranked = d.ranked || [];
+          var excluded = d.excluded || [];
+          var pname = (d.profile && d.profile.name) ? d.profile.name : prof;
+          st.textContent = pname + " profile: " + ranked.length + " ranked, " + excluded.length + " excluded (of " + (d.total_routes || ranked.length) + " routes).";
+          st.className = "mono small muted mt-2";
+          out.innerHTML = "";
+          ranked.forEach(function(r, idx){
+            var card = el("div", "t2-score-card");
+            var head = el("div", "inline space-between");
+            var left = el("div", "inline");
+            var rNum = (typeof r.originalRouteIndex === "number") ? (r.originalRouteIndex + 1) : (idx + 1);
+            left.appendChild(el("strong", "", "#" + (idx + 1) + " · Route " + rNum));
+            if(r.composite !== undefined && r.composite !== null){
+              var cls = r.composite >= 8 ? "done" : (r.composite >= 6 ? "queued" : "failed");
+              left.appendChild(el("span", "pill " + cls, Number(r.composite).toFixed(1) + "/10" + (r.compositeLabel ? " · " + r.compositeLabel : "")));
+            }
+            head.appendChild(left);
+            if(r.weakest_step && r.weakest_step.step_number){
+              head.appendChild(el("span", "mono small muted", "Weakest: Step " + r.weakest_step.step_number + " (" + Number(r.weakest_step.confidence).toFixed(1) + "/10)"));
+            }
+            card.appendChild(head);
+            if(r.dimensions && r.dimensions.length){
+              var dims = el("div", "t2-dims mt-2");
+              r.dimensions.forEach(function(dim){
+                var row = el("div", "t2-dim");
+                var top = el("div", "inline space-between");
+                top.appendChild(el("span", "small", dim.name || dim.id));
+                var scVal = (dim.score !== undefined && dim.score !== null) ? Number(dim.score) : null;
+                top.appendChild(el("span", "mono small", scVal !== null ? (scVal.toFixed(1) + "/10") : "—"));
+                row.appendChild(top);
+                if(scVal !== null){
+                  var m = el("div", "meter");
+                  var f = el("div", "meter-fill");
+                  f.style.width = Math.max(0, Math.min(100, scVal * 10)) + "%";
+                  m.appendChild(f); row.appendChild(m);
+                }
+                if(dim.details) row.appendChild(el("p", "muted small mt-1", dim.details));
+                if(dim.rationale) row.appendChild(el("p", "small mt-1", dim.rationale));
+                dims.appendChild(row);
+              });
+              card.appendChild(dims);
+            }
+            if(r.hazards && r.hazards.note){
+              card.appendChild(el("p", "muted small mt-2", r.hazards.note));
+            }
+            out.appendChild(card);
+          });
+          if(excluded.length){
+            var exBox = el("div", "msg warn mt-3");
+            exBox.appendChild(el("strong", "", excluded.length + " route" + (excluded.length === 1 ? "" : "s") + " filtered out:"));
+            var ul = document.createElement("ul");
+            excluded.forEach(function(x){
+              ul.appendChild(el("li", "", "Route " + x.route_index + " — " + (x.reasons || []).join("; ")));
+            });
+            exBox.appendChild(ul);
+            out.appendChild(exBox);
+          }
+          out.hidden = false;
+        })
+        .catch(function(){
+          st.textContent = "Network error scoring routes.";
+          st.className = "status-closed small mt-2";
+        });
+    };
+
+    window.t2LoadEmbed = function(){
+      var st = document.getElementById("t2-emb-status");
+      var wrap = document.getElementById("t2-emb-wrap");
+      var exp = document.getElementById("t2-emb-exp");
+      var closeBtn = document.getElementById("t2-emb-close");
+      st.textContent = "Minting signed embed URL…";
+      st.className = "muted small mt-2";
+      var fd = new FormData();
+      fd.append("csrf", csrf);
+      fetch("/submissions/" + subId + "/embed", {method: "POST", body: fd, credentials: "same-origin"})
+        .then(function(res){ return res.json(); })
+        .then(function(body){
+          if(!body.ok){
+            st.textContent = body.error || "Could not mint embed URL.";
+            st.className = "status-closed small mt-2";
+            wrap.hidden = true;
+            return;
+          }
+          exp.textContent = body.expires_at ? ("Expires " + body.expires_at.replace("T", " ").replace("Z", " UTC")) : "";
+          wrap.innerHTML = "";
+          if(body.is_mock){
+            var mockBox = el("div", "msg ok");
+            mockBox.appendChild(el("strong", "", "Test mode embed preview: "));
+            mockBox.appendChild(document.createTextNode("In Publish mode, SynovAI's interactive route tree renders live in an iframe here using the signed expiring token (once your domain is on SynovAI's frame-ancestors allow-list)."));
+            wrap.appendChild(mockBox);
+            st.textContent = "Simulated embed token minted.";
+            st.className = "mono small muted mt-2";
+          } else {
+            var iframe = document.createElement("iframe");
+            iframe.src = body.embed_url;
+            iframe.className = "t2-iframe";
+            iframe.title = "Interactive SynovAI route tree";
+            iframe.setAttribute("sandbox", "allow-scripts allow-same-origin allow-popups");
+            iframe.setAttribute("referrerpolicy", "no-referrer");
+            wrap.appendChild(iframe);
+            st.textContent = "Interactive route tree loaded (if blank, verify your SynovAIBridge domain is on SynovAI's frame-ancestors allow-list).";
+            st.className = "mono small muted mt-2";
+          }
+          wrap.hidden = false;
+          if(closeBtn) closeBtn.hidden = false;
+        })
+        .catch(function(){
+          st.textContent = "Network error minting embed URL.";
+          st.className = "status-closed small mt-2";
+        });
+    };
+
+    window.t2CloseEmbed = function(){
+      var wrap = document.getElementById("t2-emb-wrap");
+      var closeBtn = document.getElementById("t2-emb-close");
+      if(wrap){ wrap.innerHTML = ""; wrap.hidden = true; }
+      if(closeBtn) closeBtn.hidden = true;
+    };
+  })();
+  </script>
+  {% endif %}
+{% endif %}

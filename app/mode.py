@@ -31,6 +31,7 @@ log = logging.getLogger(__name__)
 MODES = ("mock", "live")
 MODE_LABELS = {"mock": "Test mode", "live": "Publish mode"}
 KEY_SECRET = "synovai_class_key"
+READ_KEY_SECRET = "synovai_read_key"
 
 
 class Bridge:
@@ -44,13 +45,17 @@ class Bridge:
             "mock": SynovAIClient(mock_backend, RateLimiter(settings.synovai_calls_per_min),
                                   mode="mock", on_call=store.log_synovai_request)}
         self._live_key: Optional[str] = None  # the key the live client was built with
+        self._read_key: Optional[str] = None  # the optional read-only instructor API key
         # One limiter for SynovAI across key changes: the 60/min limit belongs to the class.
         self._live_limiter = RateLimiter(settings.synovai_calls_per_min)
+        self._read_limiter = RateLimiter(settings.synovai_calls_per_min)
         self._retired: list[SynovAIClient] = []
         # Last GET /health snapshot per mode ("mock" | "live"); updated on explicit check.
         self._health_cache: dict[str, dict] = {}
         # Short TTL cache of GET /class/projects snapshots per (mode, email) for student allowance cards.
         self._allowance_cache: dict[tuple[str, str], dict] = {}
+        # Short TTL cache for read-only Tier 2 responses (lab-prep, scored) to minimize upstream calls.
+        self._tier2_cache: dict[tuple, dict] = {}
         secret = settings.key_encryption_key or (
             settings.session_secret if settings.session_secret not in ("", "change-me") else "")
         self.box = SecretBox(secret) if secret else None
@@ -91,6 +96,41 @@ class Bridge:
 
     def clear_key(self) -> None:
         self.store.delete_secret(KEY_SECRET)
+
+    # ------------------------------------------------------------ read-only instructor key (Tier 2)
+    def read_key_info(self) -> dict:
+        """What the panel may show about the optional read-only instructor API key. Never the key itself."""
+        env_key = self.settings.synovai_read_key
+        stored = self.store.get_secret(READ_KEY_SECRET)
+        info = {"source": "", "last4": "", "set_at": "", "set_by": "", "unreadable": False,
+                "panel_saved": bool(stored), "can_store": self.box is not None, "kek_source": self.kek_source}
+        if stored:
+            info.update(set_at=stored["set_at"], set_by=stored["set_by"])
+        if env_key:
+            info.update(source="env", last4=env_key[-4:])
+        elif stored:
+            plain = self.box.decrypt(stored["value"]) if self.box else None
+            if plain is None:
+                info["unreadable"] = True
+            else:
+                info.update(source="panel", last4=plain[-4:])
+        return info
+
+    def read_key(self) -> str:
+        if self.settings.synovai_read_key:
+            return self.settings.synovai_read_key
+        stored = self.store.get_secret(READ_KEY_SECRET)
+        if stored and self.box:
+            return self.box.decrypt(stored["value"]) or ""
+        return ""
+
+    def save_read_key(self, key: str, actor: str) -> None:
+        if not self.box:
+            raise RuntimeError("Set SESSION_SECRET (or KEY_ENCRYPTION_KEY) on the server before saving a key.")
+        self.store.set_secret(READ_KEY_SECRET, self.box.encrypt(key), actor)
+
+    def clear_read_key(self) -> None:
+        self.store.delete_secret(READ_KEY_SECRET)
 
     # ------------------------------------------------------------ mode
     @property
@@ -154,6 +194,39 @@ class Bridge:
             )
             self._live_key = key
         return self._clients["live"]
+
+    def read_client_for(self, mode: Optional[str]) -> Optional[SynovAIClient]:
+        """Client for Tier 2 read-only endpoints (embed, lab-prep, scored, library-convergence)."""
+        if (mode or "mock") == "mock":
+            return self._clients["mock"]
+        key = self.read_key()
+        if not key:
+            return None
+        if key != self._read_key or "live_read" not in self._clients:
+            old = self._clients.pop("live_read", None)
+            if old:
+                self._retired.append(old)
+            self._clients["live_read"] = SynovAIClient(
+                self._make_live(key), self._read_limiter,
+                mode="live", on_call=self.store.log_synovai_request,
+                pause_check=self.live_pause_reason,
+            )
+            self._read_key = key
+        return self._clients["live_read"]
+
+    def get_tier2_cache(self, key: tuple, *, max_age: float = 600.0) -> Optional[dict]:
+        entry = self._tier2_cache.get(key)
+        if not entry or (time.time() - entry["ts"] > max_age):
+            return None
+        return entry["data"]
+
+    def set_tier2_cache(self, key: tuple, data: dict) -> None:
+        if len(self._tier2_cache) > 256:
+            # Drop oldest half to keep memory bounded
+            oldest = sorted(self._tier2_cache.items(), key=lambda kv: kv[1]["ts"])[:128]
+            for k, _ in oldest:
+                self._tier2_cache.pop(k, None)
+        self._tier2_cache[key] = {"ts": time.time(), "data": data}
 
     @property
     def client(self) -> SynovAIClient:

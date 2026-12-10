@@ -22,6 +22,7 @@ class Settings:
     synovai_mode: str = "mock"
     synovai_base_url: str = "https://platform.synovai.net/api/v1"
     synovai_class_key: str = field(default="", repr=False)  # never printed; overrides a key saved in the panel
+    synovai_read_key: str = field(default="", repr=False)   # optional read-only instructor API key; never printed
     key_encryption_key: str = field(default="", repr=False)  # encrypts the panel-saved key; default SESSION_SECRET
     synovai_calls_per_min: int = 40
 
@@ -110,6 +111,7 @@ def load_settings(env_file: str | os.PathLike | None = None, **overrides) -> Set
         synovai_mode=e("SYNOVAI_MODE", "mock").strip().lower(),
         synovai_base_url=e("SYNOVAI_BASE_URL", "https://platform.synovai.net/api/v1").rstrip("/"),
         synovai_class_key=e("SYNOVAI_CLASS_KEY", "").strip(),
+        synovai_read_key=e("SYNOVAI_READ_KEY", "").strip(),
         key_encryption_key=e("KEY_ENCRYPTION_KEY", "").strip(),
         synovai_calls_per_min=int(e("SYNOVAI_CALLS_PER_MIN", "40")),
         sso_mode=e("SSO_MODE", "dev").strip().lower(),

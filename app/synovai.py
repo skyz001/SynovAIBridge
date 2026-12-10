@@ -31,6 +31,16 @@ TOOL_LABELS = {
     "super_sample": "SuperSample",
     "predict_route": "Route prediction",
 }
+SCORING_PROFILES = (
+    ("educational", "Educational"),
+    ("green", "Green chemistry"),
+    ("process", "Process"),
+    ("medicinal", "Medicinal"),
+    ("discovery", "Discovery"),
+    ("materials", "Materials"),
+    ("computational", "Computational"),
+)
+SCORING_PROFILE_IDS = {p[0] for p in SCORING_PROFILES}
 
 
 class SynovAIError(Exception):
@@ -283,6 +293,46 @@ class SynovAIClient:
         return await self._call("GET", f"/jobs/{job_id}", max_wait=max_wait, retries=0,
                                 source=source, actor=actor)
 
+    async def list_scoring_profiles(self, max_wait: float = 10.0, *,
+                                    source: str = "admin_check_read_key", actor: str = "") -> dict:
+        return await self._call("GET", "/scoring-profiles", max_wait=max_wait, retries=0,
+                                source=source, actor=actor)
+
+    async def create_embed(self, job_id: str, *, expires_in_seconds: int = 3600,
+                           max_wait: float = 15.0, source: str = "tier2_embed", actor: str = "") -> dict:
+        ttl = max(60, min(86400, int(expires_in_seconds)))
+        return await self._call("POST", f"/jobs/{job_id}/embed", json={"expires_in_seconds": ttl},
+                                max_wait=max_wait, retries=0, source=source, actor=actor)
+
+    async def get_lab_prep(self, job_id: str, *, route: int = 1,
+                           max_wait: float = 15.0, source: str = "tier2_lab_prep", actor: str = "") -> dict:
+        return await self._call("GET", f"/jobs/{job_id}/lab-prep", params={"route": max(1, int(route))},
+                                max_wait=max_wait, retries=0, source=source, actor=actor)
+
+    async def get_scored(self, job_id: str, *, profile: str = "educational",
+                         exclude_reaction_type: Optional[list[str]] = None,
+                         max_hazard: str = "",
+                         max_wait: float = 15.0, source: str = "tier2_scored", actor: str = "") -> dict:
+        params: list[tuple[str, str]] = []
+        if profile in SCORING_PROFILE_IDS:
+            params.append(("profile", profile))
+        if max_hazard in ("warning", "danger"):
+            params.append(("max_hazard", max_hazard))
+        for rxn in (exclude_reaction_type or []):
+            r = rxn.strip()
+            if r:
+                params.append(("exclude_reaction_type", r))
+        return await self._call("GET", f"/jobs/{job_id}/scored", params=params,
+                                max_wait=max_wait, retries=0, source=source, actor=actor)
+
+    async def library_convergence(self, job_ids: list[str], *, min_molecule_fraction: float = 0.1,
+                                  max_wait: float = 20.0, source: str = "tier2_convergence", actor: str = "") -> dict:
+        clean_ids = [j.strip() for j in job_ids if j and j.strip()][:100]
+        frac = max(0.0, min(1.0, float(min_molecule_fraction)))
+        return await self._call("POST", "/library-convergence",
+                                json={"job_ids": clean_ids, "min_molecule_fraction": frac},
+                                max_wait=max_wait, retries=0, source=source, actor=actor)
+
     async def aclose(self) -> None:
         if hasattr(self.backend, "aclose"):
             await self.backend.aclose()
@@ -496,6 +546,91 @@ class MockBackend:
                 acc["desalted"] = desalted
             return ok(acc, 202)
 
+        if method == "GET" and path == "/scoring-profiles":
+            return ok({
+                "status": "ok",
+                "data": {
+                    "built_in": [{"id": pid, "name": pname} for pid, pname in SCORING_PROFILES],
+                    "custom": [],
+                },
+            })
+
+        if method == "POST" and path == "/library-convergence":
+            j = json or {}
+            job_ids = [x for x in (j.get("job_ids") or []) if isinstance(x, str) and x.strip()]
+            if not job_ids:
+                return err(400, "invalid_request", "job_ids must contain at least one job id.")
+            min_frac = float(j.get("min_molecule_fraction", 0.1))
+            n_mols = len(job_ids)
+            # Mock shared building blocks across the selected class jobs
+            candidates = [
+                ("CC(=O)OC(C)=O", min(n_mols, max(1, n_mols)), n_mols * 2, 1.5),
+                ("CCO", min(n_mols, max(1, (n_mols + 1) // 2)), max(2, n_mols), 2.0),
+                ("CC(=O)O", min(n_mols, max(1, (n_mols + 1) // 2)), max(1, n_mols), 2.3),
+                ("Nc1ccccc1", min(n_mols, max(1, n_mols // 2)), max(1, n_mols // 2), 1.8),
+            ]
+            intermediates = []
+            for smi, mc, rc, depth in candidates:
+                frac = round(mc / n_mols, 3) if n_mols else 0.0
+                if frac < min_frac:
+                    continue
+                entries = []
+                for jid in job_ids[:mc]:
+                    jb = self.jobs.get(jid)
+                    entries.append({
+                        "job_id": jid,
+                        "target_smiles": jb.smiles if jb else "CCOC(=O)c1ccc(N)cc1",
+                        "target_name": jb.name if jb else jid,
+                    })
+                intermediates.append({
+                    "smiles": smi,
+                    "molecule_count": mc,
+                    "molecule_fraction": frac,
+                    "route_count": rc,
+                    "avg_depth": depth,
+                    "entries": entries,
+                })
+            return ok({
+                "status": "ok",
+                "data": {
+                    "molecule_count": n_mols,
+                    "total_routes": n_mols * 2,
+                    "intermediates": intermediates,
+                },
+            })
+
+        if method == "POST" and path.startswith("/jobs/") and path.endswith("/embed"):
+            jid = path.split("/")[2]
+            if jid not in self.jobs and not jid.startswith("mockjob"):
+                return err(404, "not_found", "Job not found")
+            ttl = int((json or {}).get("expires_in_seconds") or 3600)
+            exp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.clock() + ttl))
+            return ok({
+                "status": "ok",
+                "embed_url": f"https://mock.synovai.invalid/embed/tasks/{jid}?t=mock_demo_token",
+                "expires_at": exp,
+            })
+
+        if method == "GET" and path.startswith("/jobs/") and path.endswith("/lab-prep"):
+            jid = path.split("/")[2]
+            job = self.jobs.get(jid)
+            if job is None and not jid.startswith("mockjob"):
+                return err(404, "not_found", "Job not found")
+            route_idx = int((params or {}).get("route") or 1)
+            target = job.smiles if job else "CCOC(=O)c1ccc(N)cc1"
+            return ok(_mock_lab_prep(jid, target, route_idx))
+
+        if method == "GET" and path.startswith("/jobs/") and path.endswith("/scored"):
+            jid = path.split("/")[2]
+            job = self.jobs.get(jid)
+            if job is None and not jid.startswith("mockjob"):
+                return err(404, "not_found", "Job not found")
+            plist = params if isinstance(params, list) else list((params or {}).items())
+            profile = next((v for k, v in plist if k == "profile"), "educational")
+            excl_rxns = [v.lower() for k, v in plist if k == "exclude_reaction_type"]
+            max_haz = next((v for k, v in plist if k == "max_hazard"), "")
+            return ok(_mock_scored(jid, profile, excl_rxns, max_haz))
+
         if method == "GET" and path.startswith("/jobs/"):
             job = self.jobs.get(path.rsplit("/", 1)[-1])
             if job is None:
@@ -510,6 +645,179 @@ class MockBackend:
             return ok({"status": "success", "view_url": view, "result": _mock_result(job.smiles)})
 
         return err(403, "class_key_scope", "This key can't call that endpoint.")
+
+
+def _mock_lab_prep(job_id: str, target_smiles: str, route_idx: int) -> dict:
+    if route_idx == 2:
+        proc = (
+            "## Step 1 — Fischer Esterification\n"
+            "- Combine starting material (1.0 equiv) in ethanol with catalytic H2SO4 at reflux (2 h).\n"
+            "- Monitor by TLC; neutralize with saturated NaHCO3 and extract into ethyl acetate.\n\n"
+            "## Step 2 — N-Acetylation\n"
+            "- Treat ester intermediate with acetic acid and triethylamine in ethyl acetate at room temperature.\n\n"
+            "## Step 3 — Mild Hydrolysis\n"
+            "- Stir with K2CO3 in MeOH/H2O (1:1) until TLC indicates complete conversion; recrystallize.\n"
+        )
+        csv_text = (
+            "name,smiles,role,step\n"
+            "Ethanol,CCO,solvent,1\n"
+            "Sulfuric acid,O=S(=O)(O)O,reagent,1\n"
+            "Triethylamine,CCN(CC)CC,reagent,2\n"
+            "Ethyl acetate,CCOC(C)=O,solvent,2\n"
+            "Potassium carbonate,O=C(O[K])O[K],reagent,3\n"
+        )
+        hazards = (
+            "# Hazards: sourced GHS and supplier SDS (mock)\n\n"
+            "| Hazard Class | H-Codes | Steps |\n"
+            "| --- | --- | --- |\n"
+            "| Flammable liquid | H225 | 1, 2 |\n"
+            "| Skin corrosion | H314 | 1 |\n\n"
+            "Coverage: 4 with record · 0 no record · 0 not looked up.\n\n"
+            "## Ethanol\n"
+            "- Steps: 1\n"
+            "- Signal word: Danger\n"
+            "- H225: Highly flammable liquid and vapor\n"
+            "- Source: PubChem GHS Classification (https://pubchem.ncbi.nlm.nih.gov/compound/702)\n"
+            "- SDS: Verify against the supplier SDS before lab work.\n\n"
+            "## Sulfuric acid\n"
+            "- Steps: 1\n"
+            "- Signal word: Danger\n"
+            "- H314: Causes severe skin burns and eye damage\n"
+            "- Source: PubChem GHS Classification (https://pubchem.ncbi.nlm.nih.gov/compound/1118)\n"
+            "- SDS: Verify against the supplier SDS before lab work.\n"
+        )
+        green = "Estimated Atom Economy: 68% · Teaching-lab solvent profile: Green/Amber (ethanol, ethyl acetate, water)."
+        shopping = {"reagents": ["O=S(=O)(O)O", "CCN(CC)CC", "O=C(O[K])O[K]"], "solvents": ["CCO", "CCOC(C)=O", "CO", "O"], "catalysts": []}
+        step_count = 3
+    else:
+        proc = (
+            "## Step 1 — Acetylation (mock)\n"
+            "- Dissolve starting material (1.0 equiv) in dichloromethane with pyridine (1.2 equiv) at 0 °C.\n"
+            "- Add acetic anhydride (1.1 equiv) dropwise and stir 1 h while monitoring by TLC.\n\n"
+            "## Step 2 — Alkaline Deprotection (mock)\n"
+            "- Treat crude intermediate with aqueous NaOH in MeOH/H2O at room temperature (45 min).\n"
+            "- Acidify gently, collect solid by vacuum filtration, and recrystallize from ethanol/water.\n"
+        )
+        csv_text = (
+            "name,smiles,role,step\n"
+            "Acetic anhydride,CC(=O)OC(C)=O,reagent,1\n"
+            "Pyridine,c1ccncc1,reagent,1\n"
+            "Dichloromethane,ClCCl,solvent,1\n"
+            "Sodium hydroxide,O[Na],reagent,2\n"
+            "Methanol,CO,solvent,2\n"
+        )
+        hazards = (
+            "# Hazards: sourced GHS and supplier SDS (mock)\n\n"
+            "| Hazard Class | H-Codes | Steps |\n"
+            "| --- | --- | --- |\n"
+            "| Corrosive / Flammable | H226, H314 | 1, 2 |\n"
+            "| Suspected carcinogen | H351 | 1 |\n\n"
+            "Coverage: 5 with record · 0 no record · 0 not looked up.\n\n"
+            "## Acetic anhydride\n"
+            "- Steps: 1\n"
+            "- Signal word: Danger\n"
+            "- H226: Flammable liquid and vapor; H314: Causes severe skin burns and eye damage\n"
+            "- Source: PubChem GHS Classification (https://pubchem.ncbi.nlm.nih.gov/compound/7918)\n"
+            "- SDS: Verify against the supplier SDS before lab work.\n\n"
+            "## Dichloromethane\n"
+            "- Steps: 1\n"
+            "- Signal word: Warning\n"
+            "- H351: Suspected of causing cancer (use fume hood; halogenated waste stream)\n"
+            "- Source: PubChem GHS Classification (https://pubchem.ncbi.nlm.nih.gov/compound/6344)\n"
+            "- SDS: Verify against the supplier SDS before lab work.\n"
+        )
+        green = "Estimated Atom Economy: 74% · Solvent alert: dichloromethane in Step 1 (consider ethyl acetate swap)."
+        shopping = {"reagents": ["CC(=O)OC(C)=O", "c1ccncc1", "O[Na]"], "solvents": ["ClCCl", "CO", "O"], "catalysts": []}
+        step_count = 2
+    return {
+        "status": "ok",
+        "data": {
+            "job_id": job_id,
+            "route_index": route_idx,
+            "target_smiles": target_smiles,
+            "step_count": step_count,
+            "procedure_markdown": proc,
+            "reagent_csv": csv_text,
+            "hazards_markdown": hazards,
+            "green_summary_markdown": green,
+            "shopping_list": shopping,
+        },
+    }
+
+
+def _mock_scored(job_id: str, profile: str, excl_rxns: list[str], max_hazard: str) -> dict:
+    pname = dict(SCORING_PROFILES).get(profile, profile.title())
+    # Route 2 scores slightly higher on 'green' (no DCM), Route 1 scores higher on 'educational'/others
+    r1_score = 7.4 if profile == "green" else 8.7
+    r2_score = 8.6 if profile == "green" else 7.8
+    r1 = {
+        "originalRouteIndex": 0,
+        "composite": r1_score,
+        "compositeLabel": "good" if r1_score >= 8 else "moderate",
+        "weakest_step": {"confidence": 8.0, "step_number": 1},
+        "dimensions": [
+            {"id": "route-confidence", "name": "Route Confidence", "score": 9.0, "confidence": "high",
+             "details": "2 steps, all literature-precedented", "rationale": None},
+            {"id": "teaching-feasibility", "name": "Teaching-Lab Feasibility", "score": 8.5, "confidence": "high",
+             "details": "Standard glassware, room-temp/mild workup", "rationale": "Fits 6–8 week lab schedule cleanly."},
+            {"id": "process-viability", "name": "Greenness & Solvents", "score": 6.4, "confidence": "moderate",
+             "details": "Uses dichloromethane in Step 1 (amber/red solvent)", "rationale": "Halogenated solvent lowers green score."},
+        ],
+        "hazards": {
+            "ghs": {"coverage": {"with_record": 5, "not_looked_up": 0}, "source": {"name": "PubChem", "url": "https://pubchem.ncbi.nlm.nih.gov/"}},
+            "ghs_status": "looked-up",
+            "note": "Sourced from PubChem GHS (mock). Verify against supplier SDS.",
+        },
+        "_rxns": "mockacetylation mockdeprotection",
+        "_haz": "warning",
+    }
+    r2 = {
+        "originalRouteIndex": 1,
+        "composite": r2_score,
+        "compositeLabel": "good" if r2_score >= 8 else "moderate",
+        "weakest_step": {"confidence": 7.2, "step_number": 2},
+        "dimensions": [
+            {"id": "route-confidence", "name": "Route Confidence", "score": 7.5, "confidence": "moderate",
+             "details": "3 steps, all literature-precedented", "rationale": None},
+            {"id": "teaching-feasibility", "name": "Teaching-Lab Feasibility", "score": 8.1, "confidence": "high",
+             "details": "Classic Fischer esterification + amidation", "rationale": "Strong OChem II teaching transformations."},
+            {"id": "process-viability", "name": "Greenness & Solvents", "score": 8.9, "confidence": "high",
+             "details": "Ethanol, ethyl acetate, and water (green solvents)", "rationale": "Avoids halogenated solvents."},
+        ],
+        "hazards": {
+            "ghs": {"coverage": {"with_record": 4, "not_looked_up": 0}, "source": {"name": "PubChem", "url": "https://pubchem.ncbi.nlm.nih.gov/"}},
+            "ghs_status": "looked-up",
+            "note": "Sourced from PubChem GHS (mock). Verify against supplier SDS.",
+        },
+        "_rxns": "fischeresterification n-acetylation hydrolysis",
+        "_haz": "danger",
+    }
+    ranked, excluded = [], []
+    for item in (r1, r2):
+        reasons = []
+        for ex in excl_rxns:
+            if ex in item["_rxns"]:
+                reasons.append(f"Matched excluded reaction type '{ex}'")
+        if max_hazard == "danger" and item["_haz"] == "danger":
+            reasons.append("Contains GHS Danger reagent (H314 sulfuric acid)")
+        elif max_hazard == "warning" and item["_haz"] in ("warning", "danger"):
+            reasons.append("Contains GHS Warning/Danger reagent")
+        clean = {k: v for k, v in item.items() if not k.startswith("_")}
+        if reasons:
+            excluded.append({"route_index": item["originalRouteIndex"] + 1, "reasons": reasons})
+        else:
+            ranked.append(clean)
+    ranked.sort(key=lambda x: x["composite"], reverse=True)
+    return {
+        "status": "ok",
+        "data": {
+            "job_id": job_id,
+            "profile": {"id": profile, "name": pname},
+            "total_routes": 2,
+            "ranked": ranked,
+            "excluded": excluded,
+        },
+    }
 
 
 def _mock_result(smiles: str) -> dict:

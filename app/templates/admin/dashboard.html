@@ -78,6 +78,39 @@
         <button>Save run method</button>
       </form>
     </div>
+
+    <div class="section-block" id="tier2">
+      <p class="eyebrow">READ-ONLY WORKBENCH FEATURES</p>
+      <h2>Optional SynovAI tools</h2>
+      <p class="muted small">Toggle each read-only ($0) SynovAI feature on or off across student status pages and instructor submission details. Works automatically in Test mode; in Publish mode, add a read-only API key on the right. Class-wide precursor overlap lives on the <a href="/admin/stockroom">Stockroom</a> tab.</p>
+      <form method="post" action="/admin/tier2-features" class="mt-3">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <div class="toggle-stack">
+          <label class="toggle-card">
+            <input type="checkbox" name="feat_embed" value="1" {% if panel.feat_embed == '1' %}checked{% endif %}>
+            <span>
+              <strong>Embedded interactive route tree</strong> <code>/embed</code>
+              <small>Renders SynovAI's interactive route canvas in an expiring iframe (requires SynovAI to allow-list your origin in <code>frame-ancestors</code>).</small>
+            </span>
+          </label>
+          <label class="toggle-card">
+            <input type="checkbox" name="feat_lab_prep" value="1" {% if panel.feat_lab_prep == '1' %}checked{% endif %}>
+            <span>
+              <strong>Lab prep &amp; PubChem GHS safety sheet</strong> <code>/lab-prep</code>
+              <small>On-demand bench procedure, reagent CSV, shopping list, and sourced PubChem GHS hazard tables.</small>
+            </span>
+          </label>
+          <label class="toggle-card">
+            <input type="checkbox" name="feat_scored" value="1" {% if panel.feat_scored == '1' %}checked{% endif %}>
+            <span>
+              <strong>Educational &amp; green route scoring lens</strong> <code>/scored</code>
+              <small>Re-ranks routes under SynovAI's built-in Educational, Green, or Process profiles with reaction/hazard filters.</small>
+            </span>
+          </label>
+        </div>
+        <button class="secondary mt-3">Save feature toggles</button>
+      </form>
+    </div>
   </section>
 
   <div>
@@ -108,6 +141,35 @@
         {% if key.panel_saved %}<form method="post" action="/admin/synovai-key/clear"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger">Remove saved key</button></form>{% endif %}
       </div>
       <p class="muted small mt-3">Encrypted on disk with {{ key.kek_source or 'a server secret' }}; never displayed again or logged.</p>
+    </section>
+
+    <section class="panel" id="read-key">
+      <p class="eyebrow">OPTIONAL · $0 READ-ONLY</p>
+      <h2>SynovAI read-only key</h2>
+      <p class="muted small">Used only by Lab Prep, Educational/Green Scoring, Embedded Route Tree, and the <a href="/admin/stockroom">Stockroom</a> tab in Publish mode. Create a key with <strong>Read-only key</strong> ticked at <code>Account → API keys</code> in SynovAI — it cannot spend money or submit runs.</p>
+      {% if read_key.source == 'env' %}
+        <p class="small mt-2">Set in server environment (<code>SYNOVAI_READ_KEY</code>), ending in <code>••••{{ read_key.last4 }}</code>.</p>
+      {% elif read_key.source == 'panel' %}
+        <p class="small mt-2">Stored encrypted, ending in <code>••••{{ read_key.last4 }}</code>. <span class="muted">Saved {{ read_key.set_at[:16] | replace('T',' ') }} UTC by {{ read_key.set_by }}.</span></p>
+      {% elif read_key.unreadable %}
+        <p class="status-closed small mt-2">A read-only key is saved but can't be unlocked. Paste it again below.</p>
+      {% else %}
+        <p class="small muted mt-2">Not configured yet (Test mode simulates all read-only tools without a key).</p>
+      {% endif %}
+      {% if read_key.source != 'env' %}
+      <form method="post" action="/admin/synovai-read-key" autocomplete="off" class="mt-2">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <div class="field">
+          <label class="field-label" for="read-key-input">{{ 'Replace read-only key' if read_key.panel_saved else 'Paste read-only API key' }}</label>
+          <input id="read-key-input" class="input-full mono" type="password" name="key" autocomplete="new-password" spellcheck="false" autocapitalize="off" required minlength="16" maxlength="600" placeholder="paste read-only key">
+        </div>
+        <button class="secondary">{{ 'Replace read-only key' if read_key.panel_saved else 'Save read-only key' }}</button>
+      </form>
+      {% endif %}
+      <div class="inline mt-3">
+        {% if read_key.source %}<form method="post" action="/admin/synovai-read-key/check"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Check read-only key</button></form>{% endif %}
+        {% if read_key.panel_saved %}<form method="post" action="/admin/synovai-read-key/clear"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger">Remove read-only key</button></form>{% endif %}
+      </div>
     </section>
 
     <section class="panel" id="pilot">

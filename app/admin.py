@@ -138,7 +138,8 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         client = bridge.client
         mode = bridge.mode
         other = "mock" if mode == "live" else "live"
-        resp = render(request, "admin/dashboard.html", key=bridge.key_info(), chosen_mode=bridge.chosen_mode,
+        resp = render(request, "admin/dashboard.html", key=bridge.key_info(), read_key=bridge.read_key_info(),
+                      chosen_mode=bridge.chosen_mode,
                       pilots=sorted(auth.pilot_emails(app)), env_pilots=sorted(settings.dev_login_allowed_emails),
                       other_active=store.count_active(other), mode_changed_at=store.setting("mode_changed_at"),
                       mode_labels=MODE_LABELS, tiles=tiles, attention=attention_unique,
@@ -312,6 +313,70 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         name = (data.get("class") or {}).get("name") or "the class"
         store.audit(actor, "check_key", f"ok ({name})")
         return go(request, "/admin", f"SynovAI accepted the key for {name}.")
+
+    # ------------------------------------------------------------ read-only key & Tier 2 toggles
+    @app.post("/admin/synovai-read-key")
+    async def save_read_key(request: Request, csrf: str = Form(""), key: str = Form("")):
+        actor = admin_post(request, csrf)
+        key = key.strip()
+        if key.lower().startswith("bearer "):
+            key = key[7:].strip()
+        if settings.synovai_read_key:
+            return go(request, "/admin", "The read-only key is set in the server's environment (SYNOVAI_READ_KEY), "
+                                         "which always wins. Change or remove it there to manage it in the panel.")
+        if not KEY_RE.match(key):
+            return go(request, "/admin", "That doesn't look like a SynovAI API key (one piece of text, no spaces).")
+        if not bridge.box:
+            return go(request, "/admin", "The server needs SESSION_SECRET (or KEY_ENCRYPTION_KEY) set before storing a key.")
+        replaced = bool(store.get_secret("synovai_read_key"))
+        bridge.save_read_key(key, actor)
+        store.audit(actor, "replace_read_key" if replaced else "save_read_key", f"SynovAI read-only key ending {key[-4:]}")
+        return go(request, "/admin", f"Read-only key saved (ends in {key[-4:]}). Click Check read-only key to verify.")
+
+    @app.post("/admin/synovai-read-key/clear")
+    async def clear_read_key(request: Request, csrf: str = Form("")):
+        actor = admin_post(request, csrf)
+        if not store.get_secret("synovai_read_key"):
+            return go(request, "/admin", "No read-only key is saved in the panel.")
+        bridge.clear_read_key()
+        store.audit(actor, "clear_read_key", "removed panel-saved SynovAI read-only key")
+        return go(request, "/admin", "Read-only key removed from the panel.")
+
+    @app.post("/admin/synovai-read-key/check")
+    async def check_read_key(request: Request, csrf: str = Form("")):
+        """One free GET /scoring-profiles call with the live read-only key."""
+        actor = admin_post(request, csrf)
+        client = bridge.read_client_for("live")
+        if client is None:
+            return go(request, "/admin", "There's no read-only key to check.")
+        try:
+            data = await client.list_scoring_profiles(max_wait=10.0, source="admin_check_read_key", actor=actor)
+        except SynovAIError as exc:
+            store.audit(actor, "check_read_key", f"failed ({exc.code})")
+            return go(request, "/admin", f"SynovAI refused the read-only key: {exc.message}")
+        built_in = (data.get("data") or {}).get("built_in") or data.get("built_in") or []
+        store.audit(actor, "check_read_key", f"ok ({len(built_in)} profiles)")
+        return go(request, "/admin", f"SynovAI accepted the read-only key ({len(built_in)} scoring profiles available).")
+
+    @app.post("/admin/tier2-features")
+    async def save_tier2_features(request: Request, csrf: str = Form(""),
+                                  feat_embed: str = Form(""), feat_lab_prep: str = Form(""),
+                                  feat_scored: str = Form("")):
+        actor = admin_post(request, csrf)
+        old = store.get_settings()
+        new = {
+            "feat_embed": "1" if feat_embed == "1" else "0",
+            "feat_lab_prep": "1" if feat_lab_prep == "1" else "0",
+            "feat_scored": "1" if feat_scored == "1" else "0",
+        }
+        changes = []
+        for k, v in new.items():
+            if v != old[k]:
+                store.set_setting(k, v)
+                changes.append(f"{k}: {'on' if old[k] == '1' else 'off'} → {'on' if v == '1' else 'off'}")
+        if changes:
+            store.audit(actor, "tier2_features", "; ".join(changes))
+        return go(request, "/admin#tier2", "Saved feature toggles." if changes else "No changes.")
 
     @app.post("/admin/pilot")
     async def edit_pilot(request: Request, csrf: str = Form(""), add: str = Form(""), remove: str = Form("")):
@@ -857,6 +922,155 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
             "Content-Disposition": f'attachment; filename="{name}"',
             "Cache-Control": "no-store",
         })
+
+    # ------------------------------------------------------------ stockroom & library convergence (Tier 2 #8)
+    def _local_starting_materials(subs: list[dict]) -> list[dict]:
+        """Tally starting materials locally from stored job_result trees (0 API calls)."""
+        tally: dict[str, dict] = {}
+        for s in subs:
+            parsed = explain.parse_result(s.get("job_result"))
+            best = parsed.get("best")
+            if not best:
+                continue
+            for smi in best.starting_materials:
+                row = tally.get(smi)
+                if row is None:
+                    lab = explain.chem_label(smi)
+                    row = {
+                        "smiles": smi,
+                        "name": lab["name"],
+                        "formula": lab["formula"],
+                        "count": 0,
+                        "subs": [],
+                    }
+                    tally[smi] = row
+                if not any(x["id"] == s["id"] for x in row["subs"]):
+                    row["count"] += 1
+                    row["subs"].append({"id": s["id"], "molecule": s["molecule_name"], "email": s["sso_email"]})
+        return sorted(tally.values(), key=lambda r: (-r["count"], r["name"] or r["smiles"]))
+
+    @app.get("/admin/stockroom", response_class=HTMLResponse)
+    async def stockroom_page(request: Request, scope: str = "finished", group: str = "", hide_test: str = ""):
+        actor = require_admin(request)
+        st = "approved" if scope == "approved" else "finished"
+        subs = store.search(status=st, group=group, hide_test=hide_test == "1", include_hidden=False, limit=200)
+        subs = [s for s in subs if s.get("job_id") or s.get("job_result")]
+        local_materials = _local_starting_materials(subs)
+        conv = bridge.get_tier2_cache(("stockroom_conv", actor), max_age=3600.0)
+        resp = render(
+            request, "admin/stockroom.html",
+            subs=subs, groups=store.groups(), local_materials=local_materials, conv=conv,
+            read_key=bridge.read_key_info(), group_of=group_of,
+            f=dict(scope=st, group=group, hide_test=hide_test),
+            msg=request.session.pop("flash", ""),
+        )
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.post("/admin/stockroom/convergence")
+    async def stockroom_convergence(request: Request, csrf: str = Form(""),
+                                    min_fraction: str = Form("0.1"),
+                                    scope: str = Form("finished"), group: str = Form(""), hide_test: str = Form("")):
+        actor = admin_post(request, csrf)
+        form = await request.form()
+        raw_ids = form.getlist("sub_ids")
+        picked_subs = []
+        for x in raw_ids:
+            if str(x).isdigit():
+                s = store.get(int(x))
+                if s and s.get("job_id") and s["status"] in ("done", "approved"):
+                    picked_subs.append(s)
+        qs = f"?scope={scope}" + (f"&group={group}" if group else "") + ("&hide_test=1" if hide_test == "1" else "")
+        dest = f"/admin/stockroom{qs}"
+        if not picked_subs:
+            return go(request, dest, "Select at least one completed submission with a SynovAI job ID.")
+        modes = {(s.get("run_mode") or "mock") for s in picked_subs}
+        if len(modes) > 1:
+            return go(request, dest, "Mix of test-mode and live submissions selected. Enable 'Hide test runs' or select runs from one mode.")
+        run_mode = next(iter(modes))
+        client = bridge.read_client_for(run_mode)
+        if client is None:
+            return go(request, dest,
+                      "No SynovAI read-only API key is configured. Add one on Overview → SynovAI read-only key first.")
+        try:
+            frac = max(0.0, min(1.0, float(min_fraction)))
+        except ValueError:
+            frac = 0.1
+        job_map = {s["job_id"]: s for s in picked_subs[:100]}
+        job_ids = list(job_map.keys())
+        try:
+            resp = await client.library_convergence(job_ids, min_molecule_fraction=frac,
+                                                    source="admin_stockroom_convergence", actor=actor)
+        except SynovAIError as exc:
+            store.audit(actor, "stockroom_convergence", f"error {exc.code} ({len(job_ids)} jobs)")
+            return go(request, dest, f"SynovAI library convergence failed: {exc.message}")
+        data = resp.get("data") if isinstance(resp.get("data"), dict) else resp
+        intermediates = []
+        for item in data.get("intermediates") or []:
+            smi = item.get("smiles") or ""
+            lab = explain.chem_label(smi) if smi else {"smiles": "", "name": "", "formula": ""}
+            matched = []
+            for ent in item.get("entries") or []:
+                jid = ent.get("job_id") or ""
+                sub_row = job_map.get(jid)
+                if sub_row:
+                    matched.append({"id": sub_row["id"], "molecule": sub_row["molecule_name"],
+                                    "email": sub_row["sso_email"]})
+                elif ent.get("target_name") or ent.get("target_smiles"):
+                    matched.append({"id": None, "molecule": ent.get("target_name") or ent.get("target_smiles"),
+                                    "email": ""})
+            intermediates.append({
+                "smiles": smi,
+                "name": lab["name"],
+                "formula": lab["formula"],
+                "molecule_count": item.get("molecule_count", 0),
+                "molecule_fraction": item.get("molecule_fraction", 0),
+                "route_count": item.get("route_count", 0),
+                "avg_depth": item.get("avg_depth"),
+                "matched": matched,
+            })
+        result_obj = {
+            "mode": run_mode,
+            "ran_at": now_iso(),
+            "min_fraction": frac,
+            "molecule_count": data.get("molecule_count", len(job_ids)),
+            "total_routes": data.get("total_routes", 0),
+            "intermediates": intermediates,
+        }
+        bridge.set_tier2_cache(("stockroom_conv", actor), result_obj)
+        store.audit(actor, "stockroom_convergence", f"{len(job_ids)} jobs -> {len(intermediates)} shared intermediates")
+        return go(request, dest, f"Analyzed {len(job_ids)} job(s): found {len(intermediates)} shared precursor(s).")
+
+    @app.get("/admin/stockroom.csv")
+    async def stockroom_csv(request: Request, kind: str = "convergence", scope: str = "finished",
+                            group: str = "", hide_test: str = ""):
+        actor = require_admin(request)
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        if kind == "convergence":
+            conv = bridge.get_tier2_cache(("stockroom_conv", actor), max_age=3600.0)
+            if not conv:
+                raise HTTPException(404, "Run Library Convergence first before exporting.")
+            w.writerow(["smiles", "name", "formula", "molecule_count", "molecule_fraction", "route_count", "avg_depth", "submissions"])
+            for it in conv["intermediates"]:
+                subs_txt = "; ".join(f"#{m['id']} {m['molecule']}" if m["id"] else m["molecule"] for m in it["matched"])
+                w.writerow([_csv_safe(it["smiles"]), _csv_safe(it["name"]), _csv_safe(it["formula"]),
+                            it["molecule_count"], it["molecule_fraction"], it["route_count"],
+                            it["avg_depth"] if it["avg_depth"] is not None else "", _csv_safe(subs_txt)])
+            fname = f"synovaibridge-convergence-{now_iso()[:10]}.csv"
+        else:
+            st = "approved" if scope == "approved" else "finished"
+            subs = store.search(status=st, group=group, hide_test=hide_test == "1", include_hidden=False, limit=200)
+            rows = _local_starting_materials(subs)
+            w.writerow(["smiles", "name", "formula", "project_count", "submissions"])
+            for r in rows:
+                subs_txt = "; ".join(f"#{m['id']} {m['molecule']} ({m['email']})" for m in r["subs"])
+                w.writerow([_csv_safe(r["smiles"]), _csv_safe(r["name"]), _csv_safe(r["formula"]),
+                            r["count"], _csv_safe(subs_txt)])
+            fname = f"synovaibridge-stockroom-materials-{now_iso()[:10]}.csv"
+        store.audit(actor, f"export_stockroom_{kind}_csv", fname)
+        return Response(buf.getvalue(), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{fname}"', "Cache-Control": "no-store"})
 
     @app.get("/admin/audit", response_class=HTMLResponse)
     async def audit_page(request: Request):

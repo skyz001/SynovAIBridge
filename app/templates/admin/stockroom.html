@@ -1,0 +1,189 @@
+{% extends "admin/_base.html" %}
+{% set page = 'stockroom' %}
+{% block title %}Stockroom · SynovAIBridge{% endblock %}
+{% block admin_body %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow"><span class="eyebrow-num">05</span> SHARED PRECURSORS &amp; INVENTORY</p>
+    <h1>Class stockroom</h1>
+  </div>
+  <div class="inline">
+    {% if conv %}<a class="btn" href="/admin/stockroom.csv?kind=convergence">Export convergence CSV</a>{% endif %}
+    {% if local_materials %}<a class="btn secondary" href="/admin/stockroom.csv?kind=local&scope={{ f.scope }}{% if f.group %}&group={{ f.group | urlencode }}{% endif %}{% if f.hide_test == '1' %}&hide_test=1{% endif %}">Export starting materials CSV</a>{% endif %}
+  </div>
+</div>
+
+{% if mode == 'live' and not read_key.source %}
+<div class="msg warn">
+  <strong>SynovAI Library Convergence requires a read-only API key in Publish mode.</strong>
+  Add one on <a href="/admin#read-key">Overview → SynovAI read-only key</a> (free, cannot spend money). The local starting-materials tally below still works immediately with zero API calls.
+</div>
+{% endif %}
+
+<section class="panel filter-panel">
+  <form method="get" action="/admin/stockroom" class="filter-toolbar">
+    <div class="inline">
+      <label class="field-label inline-label" for="sr-scope">Scope</label>
+      <select id="sr-scope" name="scope" onchange="this.form.submit()">
+        <option value="finished" {% if f.scope == 'finished' %}selected{% endif %}>All finished (done + approved)</option>
+        <option value="approved" {% if f.scope == 'approved' %}selected{% endif %}>Approved routes only</option>
+      </select>
+    </div>
+    {% if groups|length > 1 or f.group %}
+    <div class="inline">
+      <label class="field-label inline-label" for="sr-group">Group</label>
+      <select id="sr-group" name="group" onchange="this.form.submit()">
+        <option value="">All groups</option>
+        {% for g in groups %}<option {% if f.group == g %}selected{% endif %}>{{ g }}</option>{% endfor %}
+      </select>
+    </div>
+    {% endif %}
+    <label class="check-row small">
+      <input type="checkbox" name="hide_test" value="1" {% if f.hide_test == '1' %}checked{% endif %} onchange="this.form.submit()"> Hide test runs
+    </label>
+  </form>
+</section>
+
+<div class="split-5-7">
+  <section class="panel">
+    <div class="panel-head">
+      <h2>SynovAI library convergence</h2>
+      <span class="mono small muted">{{ subs|length }} ELIGIBLE</span>
+    </div>
+    <p class="muted small">Select completed student runs below to call <code>POST /library-convergence</code> (free read-only endpoint). SynovAI walks every route tree across all selected targets to surface shared intermediates and bulk-purchasing opportunities.</p>
+
+    {% if subs %}
+    <form method="post" action="/admin/stockroom/convergence" class="mt-3">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="scope" value="{{ f.scope }}">
+      <input type="hidden" name="group" value="{{ f.group }}">
+      <input type="hidden" name="hide_test" value="{{ f.hide_test }}">
+
+      <div class="inline space-between mb-2">
+        <div class="inline">
+          <button type="button" class="btn-sm" onclick="toggleStockJobs(true)">Select all</button>
+          <button type="button" class="btn-sm" onclick="toggleStockJobs(false)">Clear</button>
+        </div>
+        <div class="inline">
+          <label class="field-label inline-label" for="sr-min-frac">Min overlap</label>
+          <select id="sr-min-frac" name="min_fraction" class="route-sort-select">
+            <option value="0.1" {% if not conv or conv.min_fraction == 0.1 %}selected{% endif %}>10% of targets</option>
+            <option value="0.2" {% if conv and conv.min_fraction == 0.2 %}selected{% endif %}>20% of targets</option>
+            <option value="0.33" {% if conv and conv.min_fraction == 0.33 %}selected{% endif %}>33% of targets</option>
+            <option value="0.5" {% if conv and conv.min_fraction == 0.5 %}selected{% endif %}>50% of targets</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="stock-checklist">
+        {% for s in subs %}
+        {% if s.job_id %}
+        <label class="stock-check-item">
+          <input type="checkbox" name="sub_ids" value="{{ s.id }}" checked>
+          <span>
+            <strong>#{{ s.id }} {{ s.molecule_name }}</strong>
+            <span class="mono small muted">{{ s.sso_email }}</span>
+          </span>
+          <span class="inline">
+            {% if (s.run_mode or 'mock') == 'mock' %}<span class="pill">test</span>{% endif %}
+            <span class="pill {{ s.status }}">{{ labels[s.status] }}</span>
+          </span>
+        </label>
+        {% endif %}
+        {% endfor %}
+      </div>
+
+      <button class="mt-4" {% if mode == 'live' and not read_key.source and f.hide_test == '1' %}disabled{% endif %}>Run SynovAI Library Convergence</button>
+    </form>
+    {% else %}
+    <p class="muted small mt-3">No completed submissions match the current filter.</p>
+    {% endif %}
+  </section>
+
+  <div>
+    {% if conv %}
+    <section class="panel panel-flush">
+      <div class="panel-bar">
+        <div>
+          <p class="eyebrow eyebrow-tight">SYNOVAI CONVERGENCE RESULT · {{ conv.mode | upper }}</p>
+          <h2>{{ conv.intermediates | length }} shared precursor{{ '' if conv.intermediates | length == 1 else 's' }}</h2>
+        </div>
+        <span class="mono small muted">{{ conv.molecule_count }} targets · {{ conv.total_routes }} routes</span>
+      </div>
+      <div class="scroll">
+        <table class="list">
+          <thead>
+            <tr><th>Structure</th><th>Intermediate</th><th class="num">Targets</th><th class="num">Routes</th><th class="num">Avg depth</th><th>Used by</th></tr>
+          </thead>
+          <tbody>
+          {% for it in conv.intermediates %}
+          <tr>
+            <td><img class="stock-thumb" src="/mol.svg?s={{ it.smiles | urlencode }}" alt="{{ it.name or it.smiles }}" loading="lazy" width="110" height="80"></td>
+            <td>
+              <strong>{{ it.name or it.formula or 'Unnamed intermediate' }}</strong>
+              <br><span class="mono small muted">{{ it.smiles }}</span>
+              <br><span class="smiles-tools"><button type="button" class="smbtn" data-copy="{{ it.smiles }}" onclick="copySmiles(this)">Copy</button><a class="smbtn" href="{{ it.smiles | molview_url }}" target="_blank" rel="noopener">MolView</a></span>
+            </td>
+            <td class="num nowrap"><strong>{{ it.molecule_count }}</strong> / {{ conv.molecule_count }}<br><span class="mono small muted">{{ (it.molecule_fraction * 100) | round | int }}%</span></td>
+            <td class="num">{{ it.route_count }}</td>
+            <td class="num">{{ '%.1f'|format(it.avg_depth) if it.avg_depth is not none else '—' }}</td>
+            <td class="small">
+              {% for m in it.matched %}
+                {% if m.id %}<a href="/admin/submissions/{{ m.id }}">#{{ m.id }} {{ m.molecule }}</a>{% else %}{{ m.molecule }}{% endif %}{% if not loop.last %}, {% endif %}
+              {% else %}<span class="muted">—</span>{% endfor %}
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="6" class="muted">No shared intermediates met the minimum overlap threshold. Try lowering Min overlap to 10%.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+    {% endif %}
+
+    <section class="panel panel-flush">
+      <div class="panel-bar">
+        <div>
+          <p class="eyebrow eyebrow-tight">LOCAL INVENTORY TALLY · 0 API CALLS</p>
+          <h2>Starting materials across top routes ({{ local_materials | length }})</h2>
+        </div>
+        <span class="mono small muted">FROM STORED ROUTES</span>
+      </div>
+      <div class="scroll">
+        <table class="list">
+          <thead>
+            <tr><th>Structure</th><th>Starting material</th><th class="num">Projects</th><th>Needed by</th></tr>
+          </thead>
+          <tbody>
+          {% for m in local_materials %}
+          <tr>
+            <td><img class="stock-thumb" src="/mol.svg?s={{ m.smiles | urlencode }}" alt="{{ m.name or m.smiles }}" loading="lazy" width="110" height="80"></td>
+            <td>
+              <strong>{{ m.name or m.formula or 'Unknown compound' }}</strong>
+              <br><span class="mono small muted">{{ m.smiles }}</span>
+              <br><span class="smiles-tools"><button type="button" class="smbtn" data-copy="{{ m.smiles }}" onclick="copySmiles(this)">Copy</button><a class="smbtn" href="{{ m.smiles | molview_url }}" target="_blank" rel="noopener">MolView</a></span>
+            </td>
+            <td class="num"><strong>{{ m.count }}</strong></td>
+            <td class="small">
+              {% for s in m.subs %}
+                <a href="/admin/submissions/{{ s.id }}">#{{ s.id }} {{ s.molecule }}</a> <span class="muted">({{ s.email }})</span>{% if not loop.last %}<br>{% endif %}
+              {% endfor %}
+            </td>
+          </tr>
+          {% else %}
+          <tr><td colspan="4" class="muted">No completed routes stored yet for this filter.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script>
+function toggleStockJobs(checked){
+  document.querySelectorAll('input[name="sub_ids"]').forEach(function(cb){ cb.checked = checked; });
+}
+</script>
+{% endblock %}
