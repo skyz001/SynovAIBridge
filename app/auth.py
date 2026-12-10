@@ -129,7 +129,7 @@ def require_email(request: Request) -> str:
 def admin_emails(app) -> tuple[set[str], set[str]]:
     """(fixed admins from INSTRUCTOR_EMAILS, admins added in the control panel)."""
     fixed = set(app.state.settings.instructor_emails)
-    extra = {e.strip().lower() for e in app.state.store.setting("extra_admins").split(",") if e.strip()}
+    extra = {e.strip().lower() for e in app.state.store.setting("extra_admins").split(",") if e.strip()} - fixed
     return fixed, extra
 
 
