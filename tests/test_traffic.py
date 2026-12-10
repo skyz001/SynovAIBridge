@@ -36,7 +36,7 @@ def test_traffic_logged_and_kill_switch_blocks_all_live_calls(env2):
     csrf = login(c, STUDENT)
     r = paste(c, csrf, make_block())
     assert r.status_code == 400 and "paused" in r.text.lower()
-    # ZERO calls reached the live backend while paused!
+    # No calls should reach the live backend while paused
     assert len(real.calls) == calls_before
 
     # Resume live traffic

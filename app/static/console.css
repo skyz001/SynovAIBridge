@@ -1,4 +1,4 @@
-/* Analytical Console — Layout & Component Architecture */
+/* Layout and component styles */
 
 *, *::before, *::after {
   box-sizing: border-box;
@@ -44,7 +44,7 @@ summary:focus-visible {
 }
 
 /* ---------------------------------------------------------------------------
-   Top Instrument Bar & Status Strip
+   Top bar & status strip
    --------------------------------------------------------------------------- */
 
 .mode-strip {
@@ -187,7 +187,7 @@ summary:focus-visible {
 }
 
 /* ---------------------------------------------------------------------------
-   Main Containers & Asymmetric Grids
+   Layout containers & grids
    --------------------------------------------------------------------------- */
 
 .shell {
@@ -212,7 +212,7 @@ summary:focus-visible {
   min-width: 0;
 }
 
-/* Asymmetric column splits */
+/* Column splits */
 .split-5-7 {
   display: grid;
   grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
@@ -247,7 +247,7 @@ summary:focus-visible {
 }
 
 /* ---------------------------------------------------------------------------
-   Typography & Editorial Hierarchy
+   Typography
    --------------------------------------------------------------------------- */
 
 .eyebrow {
@@ -352,7 +352,7 @@ code {
 }
 
 /* ---------------------------------------------------------------------------
-   Instrument Plates, Hairline Sections & Danger Strips
+   Panels, sections & danger zone
    --------------------------------------------------------------------------- */
 
 .panel {
@@ -405,7 +405,7 @@ code {
   padding: var(--space-4);
 }
 
-/* Unboxed ledger column — sits directly on ground to break uniform-card symmetry */
+/* Unboxed secondary column */
 .ledger-col {
   border-top: 2px solid var(--border-strong);
   padding-top: var(--space-4);
@@ -517,7 +517,7 @@ code {
 }
 
 /* ---------------------------------------------------------------------------
-   Admin Command Rail (Sidebar)
+   Admin sidebar
    --------------------------------------------------------------------------- */
 
 .rail {
@@ -604,7 +604,7 @@ code {
 }
 
 /* ---------------------------------------------------------------------------
-   Unified Telemetry Strip (replaces 5 separate rounded KPI boxes)
+   Summary metric strip
    --------------------------------------------------------------------------- */
 
 .telemetry-strip {
@@ -849,7 +849,7 @@ input[type="radio"] {
   cursor: pointer;
 }
 
-/* Segmented instrument mode selectors */
+/* Mode selectors */
 .modes {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1122,7 +1122,7 @@ table.list tbody tr:hover {
 }
 
 /* ---------------------------------------------------------------------------
-   Molecular Specimen Plate & Copy/MolView Controls
+   Molecule preview & copy/MolView controls
    --------------------------------------------------------------------------- */
 
 .specimen-plate {
@@ -1165,7 +1165,7 @@ table.list tbody tr:hover {
 }
 
 /* ---------------------------------------------------------------------------
-   Route Explainer (Analytical Synthesis Steps)
+   Route explainer
    --------------------------------------------------------------------------- */
 
 .route {
@@ -1320,7 +1320,7 @@ table.rtable th {
 }
 
 /* ---------------------------------------------------------------------------
-   Archival Transcript Ledger (replaces green iMessage chat bubbles)
+   Transcript view
    --------------------------------------------------------------------------- */
 
 .transcript-ledger {
@@ -1383,7 +1383,7 @@ details summary {
 }
 
 /* ---------------------------------------------------------------------------
-   Login Architectural Specimen Split
+   Login layout
    --------------------------------------------------------------------------- */
 
 .auth-split {

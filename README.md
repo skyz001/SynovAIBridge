@@ -1,4 +1,4 @@
-# SynovAIBridge server (test build)
+# SynovAIBridge server
 
 FastAPI + RDKit + SQLite. Students sign in, paste the BoodleBox submission block, confirm, and the server submits a `super_sample` or `predict_route` run to SynovAI with the class key and tracks its status.
 
@@ -75,9 +75,10 @@ Never put the key in code or commit it to git.
 | `app/chem.py` | RDKit parse, drawing, InChIKey; PubChem name check |
 | `app/synovai.py` | Class-key client, shared rate limiter, retry on 429, mock SynovAI |
 | `app/explain.py` | Route explainer: SynovAI's route tree -> forward steps, reagent names, lab-rule flags |
+| `app/export.py` | Word (`.docx`), PDF (`.pdf`), and ZIP exports of student chat transcripts (with optional anonymization) |
 | `app/poller.py` | Background job/approval polling within the rate budget |
 | `app/store.py` | SQLite |
-| `app/auth.py` | Session, test sign-in, CSRF |
+| `app/auth.py` | Session, sign-in (`dev`, `codes`, `oidc`), CSRF, login rate limiting |
 | `app/entra.py` | Huntington SSO through Microsoft Entra ID (OIDC code flow + PKCE) |
 
 ## Per-student access codes (`SSO_MODE=codes`)
@@ -115,7 +116,10 @@ For the people in `INSTRUCTOR_EMAILS` (plus anyone they add in the panel):
 - **Submissions**: filter by status, group, flag; search by email, molecule, SMILES, InChIKey, job ID or `#id`; CSV export of the filtered list (with transcripts).
 - **Submission detail**: drawing, name check, SMILES/InChIKey, SynovAI job status, links and raw result, the transcript as a chat, the exact pasted block, private notes, a follow-up flag, other submissions of the same molecule.
 - **Fixes**: check one job now, link a SynovAI job to an "unclear whether it was sent" submission, void a draft/refused/failed/unclear submission so the student can resubmit.
-- **Students**: runs sent, in progress, done, approved, problems per student.
+- **Students**: runs sent, in progress, done, approved, problems per student, plus one-click SynovAI enrollment checks.
+- **Access codes**: generate, reset, revoke, and export per-student access codes when `SSO_MODE=codes`.
+- **Transcripts**: export individual student chat transcripts as Word (`.docx`), PDF (`.pdf`), or a bulk ZIP archive, with an optional anonymization toggle for presentations.
+- **SynovAI traffic**: live outbound request log, emergency kill switch, background poller pause, and 24-hour live call cap.
 - **Run method**: toggle between `super_sample` (default, with optional instructor-configured route lengths) and `predict_route`.
 - **Data & backups**: one-click SQLite `.db` backup download, hide/delete test-mode runs, and end-of-semester submission purge.
 - **Activity log** of every change made in the panel.

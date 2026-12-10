@@ -174,12 +174,12 @@ def test_students_page_and_dashboard(env):
 def test_add_and_remove_admin(env):
     c, app, *_ = env
     pcsrf = login(c, PROF)
-    c.post("/admin/admins", data={"csrf": pcsrf, "add": "Zedo@huntington.edu"})
-    login(c, "zedo@huntington.edu")
+    c.post("/admin/admins", data={"csrf": pcsrf, "add": "TA@huntington.edu"})
+    login(c, "ta@huntington.edu")
     assert c.get("/admin").status_code == 200
     pcsrf = login(c, PROF)
-    c.post("/admin/admins", data={"csrf": pcsrf, "remove": "zedo@huntington.edu"})
-    login(c, "zedo@huntington.edu")
+    c.post("/admin/admins", data={"csrf": pcsrf, "remove": "ta@huntington.edu"})
+    login(c, "ta@huntington.edu")
     assert c.get("/admin").status_code == 403
 
 
