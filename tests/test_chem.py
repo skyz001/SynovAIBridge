@@ -100,3 +100,9 @@ def test_structure_lookup_error_is_harmless():
 def test_name_found_as_free_base_salt_smiles_matches():
     r = chem.check("CCN(CC)CCOC(=O)c1ccc(N)cc1.Cl", "procaine", "warn", R)
     assert r.ok and r.name_check == "match"
+
+
+def test_mismatch_includes_known_structure_name_hint():
+    r = chem.check(MO, "procaine", "warn", R, S)
+    assert not r.ok and r.name_check == "mismatch"
+    assert "Methyl orange" in r.errors[0]

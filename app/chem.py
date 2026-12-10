@@ -172,9 +172,11 @@ def check(smiles: str, name: str, mode: str = "warn", resolver: Optional[NameRes
             )
         else:
             res.name_check = "mismatch"
+            names_lookup = _structure_names(structure_resolver, [res.inchikey, parent_key])
+            hint = f" (PubChem knows this structure as '{names_lookup.names[0]}')" if names_lookup.status == "found" and names_lookup.names else ""
             res.errors.append(
-                f"The SMILES doesn't match the molecule name '{name}'. Ask the bot to check that "
-                "MOLECULE_NAME and SMILES describe the same molecule, then print a new block."
+                f"The SMILES doesn't match the molecule name '{name}'{hint}. Ask the bot to check that "
+                "MOLECULE_NAME and SMILES describe the same molecule (using the full unambiguous name, not an abbreviation), then print a new block."
             )
     else:
         res.name_check = "unverified"
