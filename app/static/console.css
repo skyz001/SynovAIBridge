@@ -1302,6 +1302,47 @@ table.list tbody tr:hover {
   border-bottom: 0;
 }
 
+.sub-ledger {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sub-ledger li {
+  padding: var(--space-3) var(--space-2);
+  border-bottom: 1px solid var(--border-hairline);
+  transition: background var(--dur-fast) var(--ease-detent);
+}
+
+.sub-ledger li:hover {
+  background: var(--surface-hover);
+}
+
+.sub-ledger li:last-child {
+  border-bottom: 0;
+}
+
+.sub-ledger-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.sub-ledger-name {
+  font-weight: 600;
+  font-size: var(--text-base);
+  overflow-wrap: anywhere;
+}
+
+.sub-ledger-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: 6px;
+}
+
 .filters {
   display: flex;
   flex-wrap: wrap;

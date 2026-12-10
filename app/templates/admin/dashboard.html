@@ -257,7 +257,7 @@
         <tbody>
         {% for e in audit %}
         <tr>
-          <td class="mono small muted">{{ e.at[:16] | replace('T',' ') }}</td>
+          <td class="mono small muted nowrap">{{ e.at[:16] | replace('T',' ') }}</td>
           <td class="mono small">{{ e.actor }}</td>
           <td><code>{{ e.action }}</code>{% if e.sub_id %} <a href="/admin/submissions/{{ e.sub_id }}">#{{ e.sub_id }}</a>{% endif %}</td>
         </tr>

@@ -47,7 +47,7 @@
       {% endif %}
       <tr><th>Project</th><td>{{ sub.project_title or '—' }}</td></tr>
       <tr><th>Group</th><td>{{ sub.synovai_group or sub.bridge_group or sub.block_group }}</td></tr>
-      <tr><th>Submitted</th><td class="mono small">{{ (sub.submitted_at or '—') | replace('T',' ') | replace('Z',' UTC') }}</td></tr>
+      <tr><th>Submitted</th><td class="mono ts">{{ (sub.submitted_at or '—') | replace('T',' ') | replace('Z',' UTC') }}</td></tr>
       {% if sub.view_url %}<tr><th>SynovAI</th><td><a href="{{ sub.view_url }}" target="_blank" rel="noopener">Open in SynovAI</a></td></tr>{% endif %}
     </table>
     <p class="small muted mt-4">

@@ -39,23 +39,20 @@
       <span class="mono small muted">{{ subs | length }} RECORD{{ '' if subs | length == 1 else 'S' }}</span>
     </div>
     {% if subs %}
-    <div class="scroll">
-      <table class="list">
-        <thead>
-          <tr><th>Molecule</th><th>Steps</th><th>Status</th><th>Date</th></tr>
-        </thead>
-        <tbody>
-        {% for s in subs %}
-          <tr>
-            <td><a href="/status/{{ s.id }}">{{ s.molecule_name }}</a></td>
-            <td class="num">{% if (s.run_tool or 'predict_route') == 'super_sample' %}{{ s.lengths or s.route_steps }} <span class="pill">SuperSample</span>{% else %}{{ s.route_steps }}{% endif %}</td>
-            <td><span class="pill {{ s.status }}">{{ labels[s.status] }}</span></td>
-            <td class="mono small muted">{{ s.created_at[:10] }}</td>
-          </tr>
-        {% endfor %}
-        </tbody>
-      </table>
-    </div>
+    <ul class="sub-ledger">
+      {% for s in subs %}
+      <li>
+        <div class="sub-ledger-top">
+          <a href="/status/{{ s.id }}" class="sub-ledger-name">{{ s.molecule_name }}</a>
+          <span class="mono small muted nowrap">{{ s.created_at[:10] }}</span>
+        </div>
+        <div class="sub-ledger-meta">
+          <span class="pill {{ s.status }}">{{ labels[s.status] }}</span>
+          <span class="mono small muted nowrap">{% if (s.run_tool or 'predict_route') == 'super_sample' %}{{ s.lengths or s.route_steps }} steps · SuperSample{% else %}{{ s.route_steps }} steps · Route{% endif %}</span>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
     {% else %}
     <p class="muted small">No submissions recorded for your account yet. Completed runs and route analyses will appear here.</p>
     {% endif %}

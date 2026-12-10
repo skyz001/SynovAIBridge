@@ -12,7 +12,7 @@
   <td class="num">{% if (s.run_tool or 'predict_route') == 'super_sample' %}{{ s.lengths or s.route_steps }} <span class="pill" title="SuperSample">SS</span>{% else %}{{ s.route_steps }}{% endif %}</td>
   <td>{% if s.name_check == 'match' %}<span class="pill done">match</span>{% elif s.name_check %}<span class="pill queued">{{ s.name_check }}</span>{% endif %}</td>
   <td><span class="pill {{ s.status }}">{{ labels[s.status] }}{% if s.status == 'queued' and s.queue_position %} #{{ s.queue_position }}{% endif %}</span></td>
-  <td class="mono small muted">{{ (s.submitted_at or s.created_at)[:16] | replace('T', ' ') }}</td>
+  <td class="mono small muted nowrap">{{ (s.submitted_at or s.created_at)[:16] | replace('T', ' ') }}</td>
 </tr>
 {% else %}<tr><td colspan="8" class="muted">{{ empty or 'Nothing here.' }}</td></tr>{% endfor %}
 </tbody>
