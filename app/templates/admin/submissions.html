@@ -2,6 +2,10 @@
 {% set page = 'subs' %}
 {% block title %}Submissions · SynovAIBridge{% endblock %}
 {% block admin_body %}
+{% set active_menu = (1 if f.status else 0) + (1 if f.group else 0) + (1 if f.flagged == '1' else 0) + (1 if f.hide_test == '1' else 0) %}
+{% set has_any = active_menu > 0 or f.q or f.student %}
+{% set ns = namespace(status_text=labels.get(f.status, f.status)) %}
+{% for v, t in filters %}{% if f.status == v %}{% set ns.status_text = t %}{% endif %}{% endfor %}
 <div class="page-head">
   <div>
     <p class="eyebrow"><span class="eyebrow-num">02</span> SUBMISSION LEDGER</p>
@@ -10,33 +14,60 @@
   <a class="btn" href="{{ csv_url }}">Download CSV</a>
 </div>
 
-<section class="panel">
-  <form method="get" action="/admin/submissions" class="filters">
-    <div>
-      <label class="field-label" for="sub-q">Search</label>
-      <input id="sub-q" type="search" name="q" value="{{ f.q }}" placeholder="email, molecule, SMILES, #id, job ID">
+<section class="panel filter-panel">
+  <form id="filter-form" method="get" action="/admin/submissions">
+    {% if f.student %}<input type="hidden" name="student" value="{{ f.student }}">{% endif %}
+    <div class="filter-toolbar">
+      <div class="filter-search">
+        <input id="sub-q" type="search" name="q" value="{{ f.q }}" placeholder="Search email, molecule, SMILES, #id, job ID…" aria-label="Search submissions">
+        <button type="submit">Search</button>
+      </div>
+
+      <details class="filter-menu" id="filter-menu">
+        <summary>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 3.5h12l-4.5 5v4l-3 1.5V8.5L2 3.5z"/></svg>
+          <span>Filters</span>
+          {% if active_menu %}<span class="filter-count">{{ active_menu }}</span>{% endif %}
+        </summary>
+        <div class="filter-popover">
+          <div>
+            <label class="field-label" for="sub-status">Status</label>
+            <select id="sub-status" name="status" onchange="this.form.submit()">
+              {% for v, t in filters %}<option value="{{ v }}" {% if f.status == v %}selected{% endif %}>{{ t }}</option>{% endfor %}
+              <optgroup label="Exact status">{% for k, t in labels.items() %}<option value="{{ k }}" {% if f.status == k %}selected{% endif %}>{{ t }}</option>{% endfor %}</optgroup>
+            </select>
+          </div>
+          {% if groups|length > 1 or f.group %}
+          <div>
+            <label class="field-label" for="sub-group">Group</label>
+            <select id="sub-group" name="group" onchange="this.form.submit()"><option value="">All groups</option>
+              {% for g in groups %}<option {% if f.group == g %}selected{% endif %}>{{ g }}</option>{% endfor %}</select>
+          </div>
+          {% endif %}
+          <label class="check-row"><input type="checkbox" name="flagged" value="1" {% if f.flagged == '1' %}checked{% endif %} onchange="this.form.submit()"> Flagged only</label>
+          <label class="check-row"><input type="checkbox" name="hide_test" value="1" {% if f.hide_test == '1' %}checked{% endif %} onchange="this.form.submit()"> Hide test runs</label>
+          <div class="filter-popover-foot">
+            <span>Applies immediately</span>
+            {% if active_menu %}<a href="/admin/submissions{% if f.q %}?q={{ f.q | urlencode }}{% endif %}">Reset</a>{% endif %}
+          </div>
+        </div>
+      </details>
+
+      {% if has_any %}<a class="btn secondary" href="/admin/submissions">Clear all</a>{% endif %}
     </div>
-    <div>
-      <label class="field-label" for="sub-status">Status</label>
-      <select id="sub-status" name="status">
-        {% for v, t in filters %}<option value="{{ v }}" {% if f.status == v %}selected{% endif %}>{{ t }}</option>{% endfor %}
-        <optgroup label="Exact status">{% for k, t in labels.items() %}<option value="{{ k }}" {% if f.status == k %}selected{% endif %}>{{ t }}</option>{% endfor %}</optgroup>
-      </select>
-    </div>
-    {% if groups|length > 1 or f.group %}
-    <div>
-      <label class="field-label" for="sub-group">Group</label>
-      <select id="sub-group" name="group"><option value="">All groups</option>
-        {% for g in groups %}<option {% if f.group == g %}selected{% endif %}>{{ g }}</option>{% endfor %}</select>
+
+    {% if has_any %}
+    <div class="active-filters">
+      <span class="mono small muted">ACTIVE:</span>
+      {% if f.q %}<span class="filter-chip">Search: {{ f.q }} <button type="button" onclick="clearFilter('q')" aria-label="Remove search filter">×</button></span>{% endif %}
+      {% if f.student %}<span class="filter-chip">Student: {{ f.student }} <button type="button" onclick="clearFilter('student')" aria-label="Remove student filter">×</button></span>{% endif %}
+      {% if f.status %}<span class="filter-chip">Status: {{ ns.status_text }} <button type="button" onclick="clearFilter('status')" aria-label="Remove status filter">×</button></span>{% endif %}
+      {% if f.group %}<span class="filter-chip">Group: {{ f.group }} <button type="button" onclick="clearFilter('group')" aria-label="Remove group filter">×</button></span>{% endif %}
+      {% if f.flagged == '1' %}<span class="filter-chip">Flagged only <button type="button" onclick="clearFilter('flagged')" aria-label="Remove flagged filter">×</button></span>{% endif %}
+      {% if f.hide_test == '1' %}<span class="filter-chip">Hide test runs <button type="button" onclick="clearFilter('hide_test')" aria-label="Remove hide test runs filter">×</button></span>{% endif %}
     </div>
     {% endif %}
-    <label class="check-row"><input type="checkbox" name="flagged" value="1" {% if f.flagged == '1' %}checked{% endif %}> Flagged only</label>
-    <label class="check-row"><input type="checkbox" name="hide_test" value="1" {% if f.hide_test == '1' %}checked{% endif %}> Hide test runs</label>
-    {% if f.student %}<input type="hidden" name="student" value="{{ f.student }}">{% endif %}
-    <button>Filter</button>
-    <a class="btn secondary" href="/admin/submissions">Clear</a>
   </form>
-  {% if f.student %}<p class="small mt-3">Filtered to <strong class="mono">{{ f.student }}</strong> · <a href="/admin/submissions">show everyone</a></p>{% endif %}
 </section>
 
 <section class="panel panel-flush">
@@ -46,4 +77,19 @@
   </div>
   {% with rows=subs, empty='No submissions match.' %}{% include "admin/_table.html" %}{% endwith %}
 </section>
+
+<script>
+function clearFilter(name){
+  var f = document.getElementById("filter-form");
+  var el = f && f.elements[name];
+  if(!el) return;
+  if(el.type === "checkbox") el.checked = false;
+  else el.value = "";
+  f.submit();
+}
+document.addEventListener("click", function(e){
+  var menu = document.getElementById("filter-menu");
+  if(menu && menu.open && !menu.contains(e.target)) menu.open = false;
+});
+</script>
 {% endblock %}
