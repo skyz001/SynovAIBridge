@@ -69,35 +69,33 @@ function copyCodesTable(btn){
         <tr>
           <th>Student</th>
           <th>Access code</th>
-          <th>Group</th>
-          <th>Sent</th>
-          <th>Active</th>
-          <th>Done</th>
-          <th>Approved</th>
-          <th>Problems</th>
-          <th>Last activity</th>
-          <th>Actions</th>
+          <th>Runs</th>
+          <th class="actions-head">Actions</th>
         </tr>
       </thead>
       <tbody>
       {% for s in students %}
       <tr>
-        <td><a href="/admin/submissions?student={{ s.sso_email | urlencode }}">{{ s.sso_email }}</a></td>
+        <td>
+          <a href="/admin/submissions?student={{ s.sso_email | urlencode }}">{{ s.sso_email }}</a>
+          <div class="cell-sub">{{ s.grp or 'No group' }} · {{ ('Active ' + ((s.last_activity or '')[:16] | replace('T',' '))) if s.last_activity else 'No activity' }}</div>
+        </td>
         <td class="nowrap">
           {% if s.has_code %}
             <span class="pill done">Active</span>
-            <div class="mono small muted mt-1">{{ ('Sign-in ' + (s.code_last_used_at[:16] | replace('T',' '))) if s.code_last_used_at else 'Never signed in' }}</div>
+            <div class="cell-sub">{{ ('Sign-in ' + (s.code_last_used_at[:16] | replace('T',' '))) if s.code_last_used_at else 'Never signed in' }}</div>
           {% else %}
             <span class="muted small">None</span>
           {% endif %}
         </td>
-        <td class="nowrap">{{ s.grp or '—' }}</td>
-        <td class="num">{{ s.runs_sent }}</td>
-        <td class="num">{{ s.active }}</td>
-        <td class="num">{{ s.done }}</td>
-        <td class="num">{{ s.approved }}</td>
-        <td class="num">{% if s.problems %}<span class="flag">{{ s.problems }}</span>{% else %}0{% endif %}</td>
-        <td class="mono small muted nowrap">{{ (s.last_activity or '—')[:16] | replace('T',' ') }}</td>
+        <td>
+          <div class="run-stats">
+            <span>{{ s.runs_sent }} sent</span><span class="stat-sep">·</span><span class="{{ 'stat-warn' if s.active else '' }}">{{ s.active }} active</span><span class="stat-sep">·</span><span>{{ s.done }} done</span>
+          </div>
+          <div class="run-stats muted">
+            <span class="{{ 'stat-ok' if s.approved else '' }}">{{ s.approved }} approved</span><span class="stat-sep">·</span><span class="{{ 'stat-bad' if s.problems else '' }}">{{ s.problems }} problems</span>
+          </div>
+        </td>
         <td class="actions-cell">
           <div class="inline">
             <form method="post" action="/admin/students/check">
@@ -109,7 +107,7 @@ function copyCodesTable(btn){
             <form method="post" action="/admin/codes/reset">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <input type="hidden" name="email" value="{{ s.sso_email }}">
-              <button class="btn-sm">Reset code</button>
+              <button class="btn-sm">Reset</button>
             </form>
             <form method="post" action="/admin/codes/revoke">
               <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -126,7 +124,7 @@ function copyCodesTable(btn){
           </div>
         </td>
       </tr>
-      {% else %}<tr><td colspan="10" class="muted">No students yet. Paste your roster below to generate access codes.</td></tr>{% endfor %}
+      {% else %}<tr><td colspan="4" class="muted">No students yet. Paste your roster below to generate access codes.</td></tr>{% endfor %}
       </tbody>
     </table>
   </div>

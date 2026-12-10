@@ -1109,10 +1109,42 @@ table.list td {
 
 .actions-cell {
   white-space: nowrap;
+  text-align: right;
 }
 
 .actions-cell .inline {
   flex-wrap: nowrap;
+  justify-content: flex-end;
+}
+
+.cell-sub {
+  margin-top: 3px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+.run-stats {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+
+.run-stats .stat-sep {
+  color: var(--border-strong);
+  margin: 0 4px;
+}
+
+.run-stats .stat-ok { color: var(--status-ok); font-weight: 600; }
+.run-stats .stat-warn { color: var(--status-warn); font-weight: 600; }
+.run-stats .stat-bad { color: var(--status-bad); font-weight: 700; }
+
+th.actions-head {
+  text-align: right;
 }
 
 table.list tbody tr {
