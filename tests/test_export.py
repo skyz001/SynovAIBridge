@@ -20,6 +20,14 @@ def test_safe_filename_and_unicode_sanitization():
     assert "[redacted email]" in redacted and "[redacted name]" in redacted
 
 
+def test_inline_markdown_parser_handles_bold_and_nested_chemical_links():
+    line = "**1. Lidocaine** [MolView](https://molview.org/?smiles=CCN) and [2-[4-(Oxiran-2-ylmethoxy)phenyl]acetamide](https://molview.org/?smiles=NC)"
+    spans = export._parse_inline_md(line)
+    assert ("bold", "1. Lidocaine", "") in spans
+    assert ("link", "MolView", "https://molview.org/?smiles=CCN") in spans
+    assert ("link", "2-[4-(Oxiran-2-ylmethoxy)phenyl]acetamide", "https://molview.org/?smiles=NC") in spans
+
+
 def test_anonymized_exports_strip_student_identity(env):
     c, app, *_ = env
     csrf = login(c)

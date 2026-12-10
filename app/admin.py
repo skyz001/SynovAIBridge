@@ -707,15 +707,16 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
 
     # ------------------------------------------------------------ transcript exports
     @app.get("/admin/transcripts", response_class=HTMLResponse)
-    async def transcripts_page(request: Request, q: str = "", group: str = "", hide_test: str = "", anon: str = ""):
+    async def transcripts_page(request: Request, q: str = "", group: str = "",
+                               flagged: str = "", hide_test: str = "", anon: str = ""):
         require_admin(request)
-        subs = filtered("", group, q, "", "", hide_test)
+        subs = filtered("", group, q, "", flagged, hide_test)
         rows = [{"sub": s, "turns": len(transcript_turns(s.get("transcript") or ""))} for s in subs]
         qs = str(request.url.query)
         sep = "&" if qs else ""
         return render(
             request, "admin/transcripts.html", rows=rows, groups=store.groups(),
-            f=dict(q=q, group=group, hide_test=hide_test, anon=anon), group_of=group_of,
+            f=dict(q=q, group=group, flagged=flagged, hide_test=hide_test, anon=anon), group_of=group_of,
             zip_docx_url=f"/admin/transcripts.zip?fmt=docx{sep}{qs}",
             zip_pdf_url=f"/admin/transcripts.zip?fmt=pdf{sep}{qs}",
         )
@@ -753,13 +754,13 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
 
     @app.get("/admin/transcripts.zip")
     async def export_transcripts_zip(request: Request, fmt: str = "docx", q: str = "",
-                                     group: str = "", hide_test: str = "", anon: str = ""):
+                                     group: str = "", flagged: str = "", hide_test: str = "", anon: str = ""):
         actor = require_admin(request)
         fmt = fmt.lower()
         if fmt not in ("docx", "pdf"):
             raise HTTPException(400, "Format must be docx or pdf")
         anonymized = anon == "1"
-        subs = filtered("", group, q, "", "", hide_test)
+        subs = filtered("", group, q, "", flagged, hide_test)
         data = export.build_zip(
             subs, fmt=fmt, turns_fn=transcript_turns, group_fn=group_of,
             labels=status_labels, tool_labels=TOOL_LABELS, anonymized=anonymized,

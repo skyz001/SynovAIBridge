@@ -12,6 +12,13 @@ _XML_BAD_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _EMAIL_ANY_RE = re.compile(r"\b[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 _PAREN_NAME_RE = re.compile(r"(Based on your name\s*\()([^)]+)(\))", re.I)
 _MY_NAME_RE = re.compile(r"(\b[Mm][Yy]\s+[Nn][Aa][Mm][Ee]\s+[Ii][Ss]\s+)([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2})")
+_INLINE_MD_RE = re.compile(
+    r"\[((?:[^\[\]]|\[[^\[\]]*\])+)\]\((https?://[^\s)]+)\)"
+    r"|\*\*([^*\n]+?)\*\*"
+    r"|`([^`\n]+?)`"
+)
+_BULLET_LINE_RE = re.compile(r"^(\s*)[-*]\s+(.*)$")
+_NUMBERED_LINE_RE = re.compile(r"^(\s+)(\d+\.\s+.*)$")
 
 _PDF_REPLACEMENTS = str.maketrans({
     "→": "->",
@@ -53,6 +60,57 @@ def _pdf_safe(text: str) -> str:
     return cleaned.encode("latin-1", "replace").decode("latin-1")
 
 
+def _parse_inline_md(line: str) -> list[tuple[str, str, str]]:
+    """Split a line into (kind, text, url) spans: kind in {'text', 'bold', 'code', 'link'}."""
+    spans: list[tuple[str, str, str]] = []
+    pos = 0
+    for m in _INLINE_MD_RE.finditer(line):
+        if m.start() > pos:
+            spans.append(("text", line[pos:m.start()], ""))
+        if m.group(1) is not None:
+            label = m.group(1).replace("**", "").strip()
+            spans.append(("link", label, m.group(2)))
+        elif m.group(3) is not None:
+            spans.append(("bold", m.group(3), ""))
+        elif m.group(4) is not None:
+            spans.append(("code", m.group(4), ""))
+        pos = m.end()
+    if pos < len(line):
+        spans.append(("text", line[pos:], ""))
+    return spans or [("text", "", "")]
+
+
+def _add_docx_hyperlink(paragraph, text: str, url: str) -> None:
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    r_id = paragraph.part.relate_to(
+        url,
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink",
+        is_external=True,
+    )
+    hl = OxmlElement("w:hyperlink")
+    hl.set(qn("r:id"), r_id)
+    run = OxmlElement("w:r")
+    rpr = OxmlElement("w:rPr")
+    color = OxmlElement("w:color")
+    color.set(qn("w:val"), "C94115")
+    rpr.append(color)
+    u = OxmlElement("w:u")
+    u.set(qn("w:val"), "single")
+    rpr.append(u)
+    sz = OxmlElement("w:sz")
+    sz.set(qn("w:val"), "20")
+    rpr.append(sz)
+    run.append(rpr)
+    t = OxmlElement("w:t")
+    t.set(qn("xml:space"), "preserve")
+    t.text = text
+    run.append(t)
+    hl.append(run)
+    paragraph._p.append(hl)
+
+
 def redact_text(text: str, student_email: str = "") -> str:
     """Scrub email addresses, student handle, and explicit name patterns for anonymized exports."""
     if not text:
@@ -89,13 +147,14 @@ def safe_filename(sub: dict, ext: str, *, anon_label: str = "") -> str:
     return f"transcript-{user_slug}-sub{sub['id']}-{mol_slug}.{ext}"
 
 
-def metadata_rows(sub: dict, *, group: str, status_label: str, tool_label: str) -> list[tuple[str, str]]:
+def metadata_rows(sub: dict, *, group: str, status_label: str, tool_label: str,
+                  anonymized: bool = False) -> list[tuple[str, str]]:
     tool = sub.get("run_tool") or "predict_route"
     if tool == "super_sample" and sub.get("lengths"):
         steps_val = f"{sub['lengths'].replace(',', ', ')} steps (SuperSample sweep; bot suggested {sub.get('route_steps')})"
     else:
         steps_val = f"{sub.get('route_steps') or ''} steps"
-    return [
+    rows = [
         ("Submission", f"#{sub['id']}"),
         ("Student", sub.get("sso_email") or ""),
         ("Group", group or "—"),
@@ -107,6 +166,9 @@ def metadata_rows(sub: dict, *, group: str, status_label: str, tool_label: str) 
         ("Status", status_label),
         ("Submitted (UTC)", (sub.get("submitted_at") or sub.get("created_at") or "").replace("T", " ").replace("Z", " UTC")),
     ]
+    if sub.get("flagged") and not anonymized:
+        rows.append(("Flagged", "Yes — flagged for follow-up"))
+    return rows
 
 
 def build_docx(sub: dict, turns: list[dict], *, group: str, status_label: str, tool_label: str,
@@ -151,7 +213,7 @@ def build_docx(sub: dict, turns: list[dict], *, group: str, status_label: str, t
     r_sub.font.color.rgb = RGBColor(0x55, 0x5D, 0x57)
 
     # Metadata table
-    rows = metadata_rows(sub, group=group, status_label=status_label, tool_label=tool_label)
+    rows = metadata_rows(sub, group=group, status_label=status_label, tool_label=tool_label, anonymized=anonymized)
     table = doc.add_table(rows=len(rows), cols=2)
     table.style = "Table Grid"
     for idx, (k, v) in enumerate(rows):
@@ -211,16 +273,47 @@ def build_docx(sub: dict, turns: list[dict], *, group: str, status_label: str, t
     for turn in turns:
         who = (turn.get("who") or "NOTE").upper()
         text = _clean_xml(turn.get("text") or "").strip()
-        p = doc.add_paragraph()
-        p.paragraph_format.space_before = Pt(4)
-        p.paragraph_format.space_after = Pt(6)
-        p.paragraph_format.left_indent = Inches(0.1) if who == "STUDENT" else Inches(0)
-        r_who = p.add_run(f"{who}: ")
+        p_who = doc.add_paragraph()
+        p_who.paragraph_format.space_before = Pt(8)
+        p_who.paragraph_format.space_after = Pt(2)
+        p_who.paragraph_format.keep_with_next = True
+        r_who = p_who.add_run(who)
         r_who.bold = True
-        r_who.font.size = Pt(9.5)
+        r_who.font.size = Pt(8.5)
         r_who.font.color.rgb = RGBColor(0xC9, 0x41, 0x15) if who == "STUDENT" else RGBColor(0x41, 0x47, 0x43)
-        r_txt = p.add_run(text)
-        r_txt.font.size = Pt(10)
+
+        lines = text.splitlines() or ["-"]
+        for raw_ln in lines:
+            if not raw_ln.strip():
+                continue
+            indent = Inches(0.1) if who == "STUDENT" else Inches(0)
+            bm = _BULLET_LINE_RE.match(raw_ln)
+            nm = _NUMBERED_LINE_RE.match(raw_ln)
+            if bm:
+                indent = Inches(0.22)
+                body = "• " + bm.group(2)
+            elif nm:
+                indent = Inches(0.28)
+                body = nm.group(2)
+            else:
+                body = raw_ln.strip()
+            p = doc.add_paragraph()
+            p.paragraph_format.space_before = Pt(0)
+            p.paragraph_format.space_after = Pt(3.5)
+            p.paragraph_format.left_indent = indent
+            for kind, span_txt, url in _parse_inline_md(body):
+                if not span_txt:
+                    continue
+                if kind == "link":
+                    _add_docx_hyperlink(p, span_txt, url)
+                else:
+                    r_txt = p.add_run(span_txt)
+                    r_txt.font.size = Pt(10)
+                    if kind == "bold":
+                        r_txt.bold = True
+                    elif kind == "code":
+                        r_txt.font.name = "Consolas"
+                        r_txt.font.size = Pt(9)
 
     buf = io.BytesIO()
     doc.save(buf)
@@ -240,11 +333,15 @@ def build_pdf(sub: dict, turns: list[dict], *, group: str, status_label: str, to
 
     class _TranscriptPDF(FPDF):
         def footer(self):
+            saved_l = self.l_margin
+            self.set_left_margin(16)
             self.set_y(-14)
+            self.set_x(16)
             self.set_font("Helvetica", "", 8)
             self.set_text_color(95, 102, 97)
             tag = "Anonymized" if anonymized else f"Submission #{sub_id}"
-            self.cell(0, 6, f"SynovAIBridge  |  {tag}  |  Exported {exported} UTC  |  Page {self.page_no()}/{{nb}}", align="C")
+            self.cell(self.w - 32, 6, f"SynovAIBridge  |  {tag}  |  Exported {exported} UTC  |  Page {self.page_no()}/{{nb}}", align="C")
+            self.set_left_margin(saved_l)
 
     pdf = _TranscriptPDF(orientation="P", unit="mm", format="Letter")
     pdf.alias_nb_pages()
@@ -262,7 +359,7 @@ def build_pdf(sub: dict, turns: list[dict], *, group: str, status_label: str, to
     pdf.set_font("Helvetica", "B", 16)
     pdf.set_text_color(17, 19, 18)
     pdf.multi_cell(usable_w, 7.5, _pdf_safe(f"#{sub_id} {sub.get('molecule_name') or 'Submission'}"),
-                   new_x="LMARGIN", new_y="NEXT")
+                   align="L", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(2)
     pdf.set_draw_color(201, 65, 21)
     pdf.set_line_width(0.5)
@@ -273,7 +370,7 @@ def build_pdf(sub: dict, turns: list[dict], *, group: str, status_label: str, to
     # Metadata key/value ledger
     key_w = 34
     val_w = usable_w - key_w
-    for k, v in metadata_rows(sub, group=group, status_label=status_label, tool_label=tool_label):
+    for k, v in metadata_rows(sub, group=group, status_label=status_label, tool_label=tool_label, anonymized=anonymized):
         y0 = pdf.get_y()
         if y0 > pdf.h - 28:
             pdf.add_page()
@@ -285,9 +382,12 @@ def build_pdf(sub: dict, turns: list[dict], *, group: str, status_label: str, to
         pdf.cell(key_w, 5.5, _pdf_safe(label_k))
 
         pdf.set_font("Courier" if k in ("SMILES", "InChIKey") else "Helvetica", "", 8.5 if k in ("SMILES", "InChIKey") else 9)
-        pdf.set_text_color(17, 19, 18)
+        if k == "Flagged":
+            pdf.set_text_color(182, 34, 34)
+        else:
+            pdf.set_text_color(17, 19, 18)
         pdf.set_xy(pdf.l_margin + key_w, y0)
-        pdf.multi_cell(val_w, 5.5, _pdf_safe(v), new_x="LMARGIN", new_y="NEXT")
+        pdf.multi_cell(val_w, 5.5, _pdf_safe(v), align="L", new_x="LMARGIN", new_y="NEXT")
         y1 = max(pdf.get_y(), y0 + 5.5)
         pdf.set_draw_color(210, 215, 210)
         pdf.line(pdf.l_margin, y1, pdf.w - pdf.r_margin, y1)
@@ -301,7 +401,7 @@ def build_pdf(sub: dict, turns: list[dict], *, group: str, status_label: str, to
         pdf.cell(0, 5, "PROJECT RATIONALE", new_x="LMARGIN", new_y="NEXT")
         pdf.set_font("Helvetica", "", 9.5)
         pdf.set_text_color(17, 19, 18)
-        pdf.multi_cell(usable_w, 5.2, _pdf_safe(sub["rationale"]), new_x="LMARGIN", new_y="NEXT")
+        pdf.multi_cell(usable_w, 5.2, _pdf_safe(sub["rationale"]), align="L", new_x="LMARGIN", new_y="NEXT")
 
     # Transcript section
     pdf.ln(5)
@@ -314,24 +414,68 @@ def build_pdf(sub: dict, turns: list[dict], *, group: str, status_label: str, to
     note_txt = "Written by the BoodleBox bot from its memory of the conversation; may be condensed on long sessions."
     if anonymized:
         note_txt += " Anonymized export: student email and detected identity patterns were redacted."
-    pdf.multi_cell(usable_w, 4.5, note_txt, new_x="LMARGIN", new_y="NEXT")
+    pdf.multi_cell(usable_w, 4.5, note_txt, align="L", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(3)
 
+    base_l = pdf.l_margin
     for turn in turns:
         who = (turn.get("who") or "NOTE").upper()
-        text = _pdf_safe((turn.get("text") or "").strip())
+        raw_text = _clean_xml(turn.get("text") or "").strip()
         if pdf.get_y() > pdf.h - 28:
             pdf.add_page()
-        pdf.set_x(pdf.l_margin)
+        pdf.set_left_margin(base_l)
+        pdf.set_x(base_l)
         pdf.set_font("Helvetica", "B", 8.5)
         if who == "STUDENT":
             pdf.set_text_color(201, 65, 21)
         else:
             pdf.set_text_color(65, 71, 67)
         pdf.cell(0, 5, who, new_x="LMARGIN", new_y="NEXT")
-        pdf.set_font("Helvetica", "", 9.5)
-        pdf.set_text_color(20, 22, 21)
-        pdf.multi_cell(usable_w, 5.0, text or "-", new_x="LMARGIN", new_y="NEXT")
+
+        lines = raw_text.splitlines() or ["-"]
+        prev_blank = False
+        for raw_ln in lines:
+            if not raw_ln.strip():
+                if not prev_blank:
+                    pdf.ln(2.2)
+                    prev_blank = True
+                continue
+            prev_blank = False
+            indent_mm = 0.0
+            bm = _BULLET_LINE_RE.match(raw_ln)
+            nm = _NUMBERED_LINE_RE.match(raw_ln)
+            if bm:
+                indent_mm = 4.0
+                body = "- " + bm.group(2)
+            elif nm:
+                indent_mm = 6.0
+                body = nm.group(2)
+            else:
+                body = raw_ln.strip()
+            pdf.set_left_margin(base_l + indent_mm)
+            pdf.set_x(base_l + indent_mm)
+            for kind, span_txt, url in _parse_inline_md(body):
+                safe = _pdf_safe(span_txt)
+                if not safe:
+                    continue
+                if kind == "link":
+                    pdf.set_font("Helvetica", "U", 9.5)
+                    pdf.set_text_color(201, 65, 21)
+                    pdf.write(5.0, safe, link=url)
+                elif kind == "bold":
+                    pdf.set_font("Helvetica", "B", 9.5)
+                    pdf.set_text_color(17, 19, 18)
+                    pdf.write(5.0, safe)
+                elif kind == "code":
+                    pdf.set_font("Courier", "", 8.5)
+                    pdf.set_text_color(20, 22, 21)
+                    pdf.write(5.0, safe)
+                else:
+                    pdf.set_font("Helvetica", "", 9.5)
+                    pdf.set_text_color(20, 22, 21)
+                    pdf.write(5.0, safe)
+            pdf.ln(5.2)
+        pdf.set_left_margin(base_l)
         pdf.ln(2.5)
 
     return bytes(pdf.output())
