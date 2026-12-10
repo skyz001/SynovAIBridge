@@ -170,5 +170,10 @@ def test_inline_health_json_and_admin_password_change(env2):
     r_bad = c.post("/login", data={"email": PROF, "password": "mynewsecret#2026"})
     assert r_bad.status_code == 400
     r_ok = c.post("/login", data={"email": PROF, "password": "MyNewSecret#2026"})
-    assert "/submit" in str(r_ok.url)
+    assert "/choose" in str(r_ok.url)
+    assert "Control Panel" in r_ok.text and "Student Project Submission" in r_ok.text
+
+    # Regular students still land directly on /submit (and /choose redirects them to /submit)
+    login(c, STUDENT)
+    assert "/submit" in str(c.get("/choose").url)
 

@@ -137,7 +137,26 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
 
     @app.get("/", response_class=HTMLResponse)
     async def home(request: Request):
-        return RedirectResponse("/submit" if auth.current_email(request) else "/login", 303)
+        if not auth.current_email(request):
+            return RedirectResponse("/login", 303)
+        return RedirectResponse("/choose" if auth.is_instructor(request) else "/submit", 303)
+
+    @app.get("/choose", response_class=HTMLResponse)
+    async def choose_page(request: Request):
+        auth.require_email(request)
+        if not auth.is_instructor(request):
+            return RedirectResponse("/submit", 303)
+        counts = store.status_counts()
+        active_n = sum(counts.get(s, 0) for s in ("submitting", "queued", "running"))
+        attn_ids = {s["id"] for s in store.search(status="attention", limit=50)} | {
+            s["id"] for s in store.search(flagged=True, limit=50)
+        }
+        return render(
+            request, "choose.html",
+            active_count=active_n,
+            attention_count=len(attn_ids),
+            total_count=sum(n for s, n in counts.items() if s not in ("draft", "cancelled")),
+        )
 
     @app.get("/login", response_class=HTMLResponse)
     async def login_page(request: Request):
@@ -165,7 +184,7 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
             return render(request, "login.html", 400, error=err)
         limiter.clear_email(email)
         auth.sign_in(request, email, code_sig=code_sig, pw_sig=pw_sig)
-        return RedirectResponse("/submit", 303)
+        return RedirectResponse("/choose" if auth.is_instructor(request) else "/submit", 303)
 
     @app.get("/sso/start")
     async def sso_start(request: Request):
@@ -185,7 +204,7 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
             return render(request, "login.html", 400, error=exc.message)
         auth.sign_in(request, email)
         log.info("SSO sign-in: %s", email)
-        return RedirectResponse("/submit", 303)
+        return RedirectResponse("/choose" if auth.is_instructor(request) else "/submit", 303)
 
     @app.post("/logout")
     async def logout(request: Request):

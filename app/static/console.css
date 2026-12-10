@@ -2262,6 +2262,57 @@ table.rtable th {
   align-items: flex-end;
 }
 
+.choose-wrap {
+  max-width: 960px;
+  margin: var(--space-4) auto 0;
+}
+
+.choose-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-6);
+  align-items: stretch;
+}
+
+.choose-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: var(--space-6);
+  padding: var(--space-7);
+  background: var(--surface-panel);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-panel);
+  color: var(--ink-primary);
+  text-decoration: none;
+  transition: border-color var(--dur-fast) var(--ease-detent),
+              background var(--dur-fast) var(--ease-detent),
+              transform var(--dur-fast) var(--ease-detent);
+}
+
+.choose-card:hover {
+  border-color: var(--accent);
+  background: var(--surface-hover);
+  color: var(--ink-primary);
+  transform: translateY(-2px);
+}
+
+.choose-card.choose-primary {
+  border-top: 3px solid var(--accent);
+}
+
+.choose-card h2 {
+  font-size: var(--text-lg);
+  margin: var(--space-1) 0 0;
+}
+
+@media (max-width: 720px) {
+  .choose-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .mt-6 {
   margin-top: var(--space-6);
 }

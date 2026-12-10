@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% block title %}Choose workspace · SynovAIBridge{% endblock %}
+{% block body %}
+<div class="choose-wrap">
+  <div class="page-head">
+    <div>
+      <p class="eyebrow"><span class="eyebrow-num">00</span> INSTRUCTOR WORKSPACE</p>
+      <h1>Where would you like to go?</h1>
+    </div>
+    <div class="inline">
+      <span class="pill {{ 'done' if mode == 'live' else 'queued' }}">{{ mode_label }}</span>
+      <span class="pill {{ 'done' if panel.submissions_open == '1' else 'failed' }}">Intake: {{ 'Open' if panel.submissions_open == '1' else 'Paused' }}</span>
+    </div>
+  </div>
+
+  <div class="choose-grid">
+    <a href="/admin" class="choose-card choose-primary">
+      <div>
+        <p class="eyebrow eyebrow-tight">ADMINISTRATION</p>
+        <h2>Control Panel</h2>
+        <p class="muted small mt-2">Review student submissions, manage access codes and roster groups, export chat transcripts, inspect shared stockroom precursors, and configure SynovAI settings.</p>
+      </div>
+      <div>
+        <div class="inline mb-4">
+          <span class="pill">{{ total_count }} submitted</span>
+          {% if active_count %}<span class="pill running">{{ active_count }} in progress</span>{% endif %}
+          {% if attention_count %}<span class="pill failed">{{ attention_count }} need attention</span>{% endif %}
+        </div>
+        <span class="btn">Open Control Panel →</span>
+      </div>
+    </a>
+
+    <a href="/submit" class="choose-card">
+      <div>
+        <p class="eyebrow eyebrow-tight">STUDENT VIEW</p>
+        <h2>Student Project Submission</h2>
+        <p class="muted small mt-2">Open the student-facing submission workflow to paste a BoodleBox block, preview what students see, or test a mock/pilot synthesis run.</p>
+      </div>
+      <div>
+        <div class="inline mb-4">
+          <span class="pill">{{ tool_labels.get(panel.run_tool, panel.run_tool) }}</span>
+        </div>
+        <span class="btn secondary">Open Submission Page →</span>
+      </div>
+    </a>
+  </div>
+</div>
+{% endblock %}
