@@ -1374,6 +1374,20 @@ table.list tbody tr:hover {
   background: var(--surface-hover);
 }
 
+table.list tbody tr.row-flagged {
+  background: rgba(182, 34, 34, 0.08);
+  background: color-mix(in srgb, var(--status-bad) 9%, transparent);
+}
+
+table.list tbody tr.row-flagged:hover {
+  background: rgba(182, 34, 34, 0.14);
+  background: color-mix(in srgb, var(--status-bad) 15%, transparent);
+}
+
+table.list tbody tr.row-flagged td:first-child {
+  box-shadow: inset 3px 0 0 var(--status-bad);
+}
+
 .list-plain {
   list-style: none;
   margin: 0 0 var(--space-3);
