@@ -61,10 +61,10 @@
         <tr><th>Job ID</th><td class="mono small">{{ sub.job_id or 'not sent' }}</td></tr>
         {% if sub.view_url %}<tr><th>Links</th><td><a href="{{ sub.view_url }}" target="_blank" rel="noopener">Result in SynovAI</a>{% if sub.project_url %} · <a href="{{ sub.project_url }}" target="_blank" rel="noopener">Group project</a>{% endif %}</td></tr>{% endif %}
         {% if result.routes is not none and result.routes is defined %}<tr><th>Routes returned</th><td class="num">{{ result.routes }}</td></tr>{% endif %}
-        <tr><th>Pasted</th><td class="mono small">{{ sub.created_at | replace('T',' ') | replace('Z',' UTC') }}</td></tr>
-        <tr><th>Sent</th><td class="mono small">{{ (sub.submitted_at or '—') | replace('T',' ') | replace('Z',' UTC') }}</td></tr>
-        <tr><th>Finished</th><td class="mono small">{{ (sub.finished_at or '—') | replace('T',' ') | replace('Z',' UTC') }}</td></tr>
-        <tr><th>Approved</th><td class="mono small">{{ (sub.approved_at or '—') | replace('T',' ') | replace('Z',' UTC') }}</td></tr>
+        <tr><th>Pasted</th><td class="mono ts">{{ sub.created_at | replace('T',' ') | replace('Z',' UTC') }}</td></tr>
+        <tr><th>Sent</th><td class="mono ts">{{ (sub.submitted_at or '—') | replace('T',' ') | replace('Z',' UTC') }}</td></tr>
+        <tr><th>Finished</th><td class="mono ts">{{ (sub.finished_at or '—') | replace('T',' ') | replace('Z',' UTC') }}</td></tr>
+        <tr><th>Approved</th><td class="mono ts">{{ (sub.approved_at or '—') | replace('T',' ') | replace('Z',' UTC') }}</td></tr>
       </table>
       {% if sub.job_id %}
       <form method="post" action="/admin/submissions/{{ sub.id }}/refresh" class="mt-3">
@@ -141,63 +141,70 @@
       <div class="transcript-ledger">
         {% for t in turns %}<div class="turn {{ t.who }}"><span class="who">{{ t.who or 'NOTE' }}</span><div>{{ t.text }}</div></div>{% endfor %}
       </div>
-      <div class="inline mt-4 gap-5">
+      <div class="details-stack mt-4">
         <details><summary>Exact pasted block</summary><pre class="transcript">{{ sub.raw_block }}</pre></details>
         <details><summary>SynovAI pre-check JSON</summary><pre class="transcript">{{ precheck }}</pre></details>
       </div>
     </section>
 
-    <div class="split-2">
-      <section class="panel panel-flush">
-        <div class="panel-subbar"><h3>Student's submissions</h3></div>
+    <section class="panel panel-flush">
+      <div class="panel-subbar"><h3>Student's submissions</h3></div>
+      <div class="scroll">
         <table class="list">
           <tbody>
           {% for o in others %}
           <tr>
-            <td class="num">{% if o.id == sub.id %}<strong>#{{ o.id }}</strong>{% else %}<a href="/admin/submissions/{{ o.id }}">#{{ o.id }}</a>{% endif %}</td>
+            <td class="num nowrap">{% if o.id == sub.id %}<strong>#{{ o.id }}</strong>{% else %}<a href="/admin/submissions/{{ o.id }}">#{{ o.id }}</a>{% endif %}</td>
             <td>{{ o.molecule_name }}</td>
             <td><span class="pill {{ o.status }}">{{ labels[o.status] }}</span></td>
-            <td class="mono small muted">{{ o.created_at[:10] }}</td>
+            <td class="mono small muted nowrap">{{ o.created_at[:10] }}</td>
           </tr>
           {% endfor %}
           </tbody>
         </table>
-      </section>
+      </div>
+    </section>
 
-      <section class="panel panel-flush">
-        <div class="panel-subbar"><h3>Same molecule elsewhere</h3></div>
-        {% if same %}
+    <section class="panel panel-flush">
+      <div class="panel-subbar"><h3>Same molecule elsewhere</h3></div>
+      {% if same %}
+      <div class="scroll">
         <table class="list">
           <tbody>
           {% for o in same %}
           <tr>
-            <td class="num"><a href="/admin/submissions/{{ o.id }}">#{{ o.id }}</a></td>
+            <td class="num nowrap"><a href="/admin/submissions/{{ o.id }}">#{{ o.id }}</a></td>
             <td>{{ o.sso_email }}</td>
-            <td>{{ group_of(o) }}</td>
+            <td class="nowrap">{{ group_of(o) }}</td>
             <td><span class="pill {{ o.status }}">{{ labels[o.status] }}</span></td>
           </tr>
           {% endfor %}
           </tbody>
         </table>
-        {% else %}
-        <p class="muted small panel-pad">No other submission shares this InChIKey.</p>
-        {% endif %}
-        {% if audit %}
-        <div class="panel-subbar"><h3>Change history</h3></div>
+      </div>
+      {% else %}
+      <p class="muted small panel-pad">No other submission shares this InChIKey.</p>
+      {% endif %}
+    </section>
+
+    {% if audit %}
+    <section class="panel panel-flush">
+      <div class="panel-subbar"><h3>Change history</h3></div>
+      <div class="scroll">
         <table class="list">
           <tbody>
           {% for e in audit %}
           <tr>
-            <td class="mono small muted">{{ e.at[:16] | replace('T',' ') }}</td>
-            <td class="mono small">{{ e.actor }}</td>
+            <td class="mono small muted nowrap">{{ e.at[:16] | replace('T',' ') }}</td>
+            <td class="mono small nowrap">{{ e.actor }}</td>
             <td class="small"><code>{{ e.action }}</code> {{ e.detail }}</td>
           </tr>
           {% endfor %}
           </tbody>
         </table>
-        {% endif %}
-      </section>
-    </div>
+      </div>
+    </section>
+    {% endif %}
   </div>
 </div>
 {% endblock %}

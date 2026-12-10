@@ -241,6 +241,13 @@ summary:focus-visible {
   align-items: start;
 }
 
+.split-5-7 > *,
+.split-7-5 > *,
+.split-4-8 > *,
+.split-2 > * {
+  min-width: 0;
+}
+
 .sticky-col {
   position: sticky;
   top: calc(var(--topbar-height) + var(--space-5));
@@ -362,6 +369,8 @@ code {
   padding: var(--space-5);
   box-shadow: var(--shadow-panel);
   margin-bottom: var(--space-6);
+  min-width: 0;
+  overflow: hidden;
 }
 
 .panel-flush {
@@ -893,8 +902,27 @@ input[type="radio"] {
   gap: var(--space-2);
 }
 
+.inline.gap-5 {
+  gap: var(--space-5);
+}
+
 .inline form {
   margin: 0;
+}
+
+.details-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.ts {
+  font-size: 0.78rem;
+  white-space: nowrap;
 }
 
 .space-between {
@@ -1059,7 +1087,12 @@ th {
   letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--ink-muted);
-  width: 32%;
+  width: 28%;
+  white-space: nowrap;
+}
+
+table:not(.list) td {
+  overflow-wrap: anywhere;
 }
 
 table.list th {
@@ -1072,6 +1105,14 @@ table.list th {
 
 table.list td {
   font-size: var(--text-sm);
+}
+
+.actions-cell {
+  white-space: nowrap;
+}
+
+.actions-cell .inline {
+  flex-wrap: nowrap;
 }
 
 table.list tbody tr {
@@ -1338,6 +1379,11 @@ table.rtable th {
   line-height: 1.55;
 }
 
+.turn > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .turn.STUDENT {
   background: var(--surface-recessed);
 }
@@ -1370,6 +1416,10 @@ pre.transcript {
   padding: var(--space-4);
   max-height: 480px;
   overflow: auto;
+}
+
+details pre.transcript {
+  margin-top: var(--space-2);
 }
 
 details summary {

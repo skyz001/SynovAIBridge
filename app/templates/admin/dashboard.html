@@ -55,7 +55,7 @@
           {% if mode_changed_at %}<span class="mono small muted">Changed {{ mode_changed_at[:16] | replace('T',' ') }} UTC</span>{% endif %}
         </div>
       </form>
-      <p class="muted small mt-3">Sign-in: {% if settings.sso_mode == 'oidc' %}Huntington SSO.{% elif settings.sso_mode == 'codes' %}<strong>student access codes</strong> ({{ access_code_count }} on roster · <a href="/admin/codes">manage codes</a>).{% else %}<strong>test sign-in</strong>. Switch to <code>SSO_MODE=codes</code> or Huntington SSO before full class rollout; until then, publish mode restricts sign-in to admins and invited emails.{% endif %}</p>
+      <p class="muted small mt-3">Sign-in: {% if settings.sso_mode == 'oidc' %}Huntington SSO.{% elif settings.sso_mode == 'codes' %}<strong>student access codes</strong> ({{ access_code_count }} on roster · <a href="/admin/students">manage students &amp; codes</a>).{% else %}<strong>test sign-in</strong>. Switch to <code>SSO_MODE=codes</code> or Huntington SSO before full class rollout; until then, publish mode restricts sign-in to admins and invited emails.{% endif %}</p>
       {% if other_active %}<p class="muted small">{{ other_active }} {{ 'simulated' if mode == 'live' else 'real' }} run(s) from before the last switch are still in progress and remain tracked{% if mode == 'mock' and not key.source %} once a key is saved{% endif %}.</p>{% endif %}
     </div>
 
@@ -116,7 +116,7 @@
       {% if settings.sso_mode == 'oidc' %}
         <p class="muted small">Huntington SSO is active, so every {{ settings.student_email_domain }} student can sign in. This list isn't used.</p>
       {% elif settings.sso_mode == 'codes' %}
-        <p class="muted small">Per-student access codes are active ({{ access_code_count }} on roster). Manage student credentials on the <a href="/admin/codes">Access codes</a> tab.</p>
+        <p class="muted small">Per-student access codes are active ({{ access_code_count }} on roster). Manage student credentials on the <a href="/admin/students">Students</a> tab.</p>
       {% else %}
         <p class="muted small">With test sign-in, publish mode admits only admins and these emails (still requiring the test password).</p>
         <ul class="list-plain">
@@ -177,7 +177,7 @@
       <table>
         <tr><th>Mode</th><td>{{ 'Publish: live SynovAI' if mode == 'live' else 'Test: simulated' }} <a href="#mode">change</a></td></tr>
         <tr><th>Run method</th><td>{{ tool_labels.get(panel.run_tool, panel.run_tool) }} (<code>{{ panel.run_tool }}</code>) <a href="#run-tool">change</a></td></tr>
-        <tr><th>Sign-in</th><td>{% if settings.sso_mode == 'oidc' %}Huntington SSO{% elif settings.sso_mode == 'codes' %}Student access codes (<a href="/admin/codes">{{ access_code_count }} active</a>){% else %}Test sign-in{% endif %}</td></tr>
+        <tr><th>Sign-in</th><td>{% if settings.sso_mode == 'oidc' %}Huntington SSO{% elif settings.sso_mode == 'codes' %}Student access codes (<a href="/admin/students">{{ access_code_count }} active</a>){% else %}Test sign-in{% endif %}</td></tr>
         <tr><th>Calls left this minute</th><td><span class="num"><strong>{{ calls_available }}</strong> / {{ calls_per_min }}</span> <span class="muted small">(reserve {{ reserve }})</span><div class="meter"><div class="meter-fill" style="width:{{ pct }}%"></div></div></td></tr>
         <tr><th>Live traffic (1h / 24h)</th><td><span class="num"><strong>{{ traffic_stats.last_1h }}</strong> / <strong>{{ traffic_stats.last_24h }}</strong></span> <span class="muted small">({{ traffic_stats.executes_24h }} job(s) · <a href="/admin/traffic">live monitor</a>)</span></td></tr>
         <tr><th>Background poller</th><td>{% if panel.poller_paused == '1' %}<span class="status-closed">Paused</span> · <a href="/admin/traffic">resume</a>{% elif poller_info.last_check_ago %}<span class="status-open">{{ 'Running' if poller_info.running else 'Last checked' }}</span> · <span class="mono small">{{ poller_info.last_check_ago }}</span>{% if poller_info.last_calls %} ({{ poller_info.last_calls }} call{{ '' if poller_info.last_calls == 1 else 's' }}){% endif %}{% elif poller_info.running %}<span class="status-open">Running</span> · awaiting first tick{% else %}<span class="muted">Not started</span>{% endif %}{% if poller_info.last_error %}<br><span class="status-closed small">Last error ({{ poller_info.last_error_ago }}): {{ poller_info.last_error }}</span>{% endif %}</td></tr>

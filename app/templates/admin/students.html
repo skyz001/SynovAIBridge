@@ -4,45 +4,147 @@
 {% block admin_body %}
 <div class="page-head">
   <div>
-    <p class="eyebrow"><span class="eyebrow-num">03</span> CLASS ROSTER ACTIVITY</p>
+    <p class="eyebrow"><span class="eyebrow-num">03</span> CLASS ROSTER &amp; ACCESS CODES</p>
     <h1>Students</h1>
   </div>
-  {% if hide_test == '1' %}<a class="btn secondary" href="/admin/students">Show test-mode runs</a>{% else %}<a class="btn secondary" href="/admin/students?hide_test=1">Hide test-mode runs</a>{% endif %}
+  <div class="inline">
+    <span class="pill {{ 'done' if settings.sso_mode == 'codes' else 'queued' }}">SSO_MODE={{ settings.sso_mode }}</span>
+    {% if hide_test == '1' %}<a class="btn secondary" href="/admin/students">Show test-mode runs</a>{% else %}<a class="btn secondary" href="/admin/students?hide_test=1">Hide test-mode runs</a>{% endif %}
+    <a class="btn" href="#add-students">Add students</a>
+  </div>
 </div>
+
+{% if error %}<div class="msg bad">{{ error }}</div>{% endif %}
+{% if settings.sso_mode != 'codes' %}
+<div class="msg warn">Sign-in is currently <code>SSO_MODE={{ settings.sso_mode }}</code>. You can pre-generate access codes below; to require them on sign-in, set <code>SSO_MODE=codes</code> and <code>ADMIN_LOGIN_PASSWORD</code> in Railway Variables.</div>
+{% elif not settings.admin_login_password %}
+<div class="msg warn">Set <code>ADMIN_LOGIN_PASSWORD</code> in Railway Variables so instructors don't share the old <code>TEST_LOGIN_PASSWORD</code>.</div>
+{% endif %}
+
+{% if generated %}
+<section class="panel panel-ok" id="new-codes">
+  <div class="panel-head">
+    <h2>New access codes — shown once</h2>
+    <div class="inline">
+      <button type="button" onclick="downloadCodesCsv()">Download CSV</button>
+      <button type="button" class="secondary" onclick="copyCodesTable(this)">Copy table</button>
+      <button type="button" class="secondary" onclick="window.print()">Print</button>
+    </div>
+  </div>
+  <p class="muted small">Codes are stored only as salted PBKDF2 hashes on the server and cannot be viewed again after leaving this page. Download or copy them now.</p>
+  <div class="scroll">
+    <table class="list" id="generated-table">
+      <thead><tr><th>Student email</th><th>Access code</th></tr></thead>
+      <tbody>
+      {% for email, code in generated %}
+      <tr data-email="{{ email }}" data-code="{{ code }}"><td>{{ email }}</td><td class="mono"><strong>{{ code }}</strong></td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+<script>
+function getGeneratedRows(){return Array.from(document.querySelectorAll("#generated-table tr[data-email]")).map(function(tr){return [tr.dataset.email,tr.dataset.code];});}
+function downloadCodesCsv(){
+  var lines=["email,access_code"].concat(getGeneratedRows().map(function(r){return r.join(",");}));
+  var blob=new Blob([lines.join("\n")+"\n"],{type:"text/csv;charset=utf-8"});
+  var a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="synovaibridge-access-codes.csv";a.click();
+}
+function copyCodesTable(btn){
+  var text=getGeneratedRows().map(function(r){return r[0]+"\t"+r[1];}).join("\n");
+  if(!navigator.clipboard)return;
+  navigator.clipboard.writeText(text).then(function(){var old=btn.textContent;btn.textContent="Copied";setTimeout(function(){btn.textContent=old;},1400);});
+}
+</script>
+{% endif %}
 
 <section class="panel panel-flush">
   <div class="panel-bar">
-    <span class="muted small">Includes all rostered access-code students and submitters. SynovAI class enrollment is managed separately on <strong>platform.synovai.net</strong>.</span>
-    <span class="mono small muted">{{ students|length }} STUDENT{{ '' if students|length == 1 else 'S' }}</span>
+    <span class="muted small">All rostered access-code students and submitters. SynovAI class enrollment is managed separately on <strong>platform.synovai.net</strong>.</span>
+    <span class="mono small muted">{{ students|length }} STUDENT{{ '' if students|length == 1 else 'S' }} · {{ code_count }} ACTIVE CODE{{ '' if code_count == 1 else 'S' }}</span>
   </div>
   <div class="scroll">
     <table class="list">
       <thead>
-        <tr><th>Student</th><th>Code</th><th>Group</th><th>Runs sent</th><th>In progress</th><th>Done</th><th>Approved</th><th>Problems</th><th>Last activity</th><th>SynovAI</th></tr>
+        <tr>
+          <th>Student</th>
+          <th>Access code</th>
+          <th>Group</th>
+          <th>Sent</th>
+          <th>Active</th>
+          <th>Done</th>
+          <th>Approved</th>
+          <th>Problems</th>
+          <th>Last activity</th>
+          <th>Actions</th>
+        </tr>
       </thead>
       <tbody>
       {% for s in students %}
       <tr>
         <td><a href="/admin/submissions?student={{ s.sso_email | urlencode }}">{{ s.sso_email }}</a></td>
-        <td>{% if s.has_code %}<span class="pill done">Active</span>{% else %}<span class="muted small">—</span>{% endif %}</td>
-        <td>{{ s.grp or '—' }}</td>
+        <td class="nowrap">
+          {% if s.has_code %}
+            <span class="pill done">Active</span>
+            <div class="mono small muted mt-1">{{ ('Sign-in ' + (s.code_last_used_at[:16] | replace('T',' '))) if s.code_last_used_at else 'Never signed in' }}</div>
+          {% else %}
+            <span class="muted small">None</span>
+          {% endif %}
+        </td>
+        <td class="nowrap">{{ s.grp or '—' }}</td>
         <td class="num">{{ s.runs_sent }}</td>
         <td class="num">{{ s.active }}</td>
         <td class="num">{{ s.done }}</td>
         <td class="num">{{ s.approved }}</td>
         <td class="num">{% if s.problems %}<span class="flag">{{ s.problems }}</span>{% else %}0{% endif %}</td>
-        <td class="mono small muted">{{ (s.last_activity or '—')[:16] | replace('T',' ') }}</td>
-        <td>
-          <form method="post" action="/admin/students/check">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <input type="hidden" name="email" value="{{ s.sso_email }}">
-            <button class="btn-sm">Check enrollment</button>
-          </form>
+        <td class="mono small muted nowrap">{{ (s.last_activity or '—')[:16] | replace('T',' ') }}</td>
+        <td class="actions-cell">
+          <div class="inline">
+            <form method="post" action="/admin/students/check">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="email" value="{{ s.sso_email }}">
+              <button class="btn-sm">Check SynovAI</button>
+            </form>
+            {% if s.has_code %}
+            <form method="post" action="/admin/codes/reset">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="email" value="{{ s.sso_email }}">
+              <button class="btn-sm">Reset code</button>
+            </form>
+            <form method="post" action="/admin/codes/revoke">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="email" value="{{ s.sso_email }}">
+              <button class="btn-sm">Revoke</button>
+            </form>
+            {% else %}
+            <form method="post" action="/admin/codes/reset">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="email" value="{{ s.sso_email }}">
+              <button class="btn-sm">Issue code</button>
+            </form>
+            {% endif %}
+          </div>
         </td>
       </tr>
-      {% else %}<tr><td colspan="10" class="muted">No students yet.</td></tr>{% endfor %}
+      {% else %}<tr><td colspan="10" class="muted">No students yet. Paste your roster below to generate access codes.</td></tr>{% endfor %}
       </tbody>
     </table>
   </div>
+</section>
+
+<section class="panel" id="add-students">
+  <div class="panel-head">
+    <h2>Add students &amp; issue access codes</h2>
+    <span class="mono small muted">BULK ISSUE · SALTED PBKDF2</span>
+  </div>
+  <p class="muted small">Paste student emails (one per line or comma-separated). Existing codes are skipped. <strong>Note:</strong> generating a code here lets a student sign in to SynovAIBridge, but they must also be enrolled in your class on <strong>platform.synovai.net</strong> with the exact same email.</p>
+  <form method="post" action="/admin/codes/generate">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="field">
+      <label class="field-label" for="roster-emails">Student emails</label>
+      <textarea id="roster-emails" class="roster" name="emails" required placeholder="jdoe@huntington.edu&#10;asmith@huntington.edu"></textarea>
+    </div>
+    <button>Generate access codes</button>
+  </form>
 </section>
 {% endblock %}

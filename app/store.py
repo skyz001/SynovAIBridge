@@ -418,7 +418,9 @@ class Store:
                    COALESCE(SUM(CASE WHEN s.status IN ('failed','refused','submit_unknown') THEN 1 ELSE 0 END), 0) AS problems,
                    COALESCE(SUM(CASE WHEN s.status='draft' THEN 1 ELSE 0 END), 0) AS drafts,
                    COALESCE(MAX(s.created_at), ac.last_used_at, ac.created_at) AS last_activity,
-                   CASE WHEN ac.email IS NOT NULL THEN 1 ELSE 0 END AS has_code
+                   CASE WHEN ac.email IS NOT NULL THEN 1 ELSE 0 END AS has_code,
+                   ac.created_at AS code_created_at,
+                   ac.last_used_at AS code_last_used_at
             FROM emails e
             LEFT JOIN submissions s ON s.sso_email = e.email AND s.status!='cancelled'{extra_join}
             LEFT JOIN access_codes ac ON ac.email = e.email

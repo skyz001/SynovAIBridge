@@ -578,11 +578,25 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         return back(request, sub_id, "Voided. The student can paste a new block.")
 
     # ------------------------------------------------------------ students, codes & audit
+    def render_students(request: Request, *, status: int = 200, hide_test: str = "",
+                        generated: Optional[list[tuple[str, str]]] = None,
+                        error: str = "", msg: str = "") -> HTMLResponse:
+        resp = render(
+            request, "admin/students.html", status,
+            students=store.student_summary(hide_test=hide_test == "1"),
+            code_count=len(store.list_access_codes()),
+            hide_test=hide_test,
+            generated=generated or [],
+            error=error,
+            msg=msg,
+        )
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
     @app.get("/admin/students", response_class=HTMLResponse)
     async def students(request: Request, hide_test: str = ""):
         require_admin(request)
-        return render(request, "admin/students.html", students=store.student_summary(hide_test=hide_test == "1"),
-                      hide_test=hide_test, msg=request.session.pop("flash", ""))
+        return render_students(request, hide_test=hide_test, msg=request.session.pop("flash", ""))
 
     @app.post("/admin/students/check")
     async def check_student_enrollment(request: Request, csrf: str = Form(""), email: str = Form("")):
@@ -611,13 +625,10 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         store.audit(actor, "check_student", f"{email}: enrolled ({bridge.mode})")
         return go(request, "/admin/students", f"{email} IS enrolled in SynovAI ({bridge.mode} mode · {summary}).")
 
-    @app.get("/admin/codes", response_class=HTMLResponse)
-    async def codes_page(request: Request):
+    @app.get("/admin/codes")
+    async def codes_redirect(request: Request):
         require_admin(request)
-        resp = render(request, "admin/codes.html", codes=store.list_access_codes(), generated=[],
-                      error="", msg=request.session.pop("flash", ""))
-        resp.headers["Cache-Control"] = "no-store"
-        return resp
+        return RedirectResponse("/admin/students", 303)
 
     @app.post("/admin/codes/generate", response_class=HTMLResponse)
     async def generate_codes(request: Request, csrf: str = Form(""), emails: str = Form("")):
@@ -625,22 +636,17 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         raw = [e.strip().lower() for e in re.split(r"[,\s;]+", emails) if e.strip()]
         seen: list[str] = list(dict.fromkeys(raw))
         if not seen:
-            return go(request, "/admin/codes", "Paste at least one student email.")
+            return go(request, "/admin/students", "Paste at least one student email.")
         bad = [e for e in seen if not EMAIL_RE.match(e)]
         if bad:
-            resp = render(request, "admin/codes.html", 400, codes=store.list_access_codes(), generated=[],
-                          error=f"Not a valid email address: {bad[0]}", msg="")
-            resp.headers["Cache-Control"] = "no-store"
-            return resp
+            return render_students(request, status=400, error=f"Not a valid email address: {bad[0]}")
         domain = settings.student_email_domain
         fixed, extra = auth.admin_emails(app)
         if domain:
             wrong_dom = [e for e in seen if not email_matches_domains(e, domain) and e not in (fixed | extra)]
             if wrong_dom:
-                resp = render(request, "admin/codes.html", 400, codes=store.list_access_codes(), generated=[],
-                              error=f"Email must end with {format_domains(domain)}: {wrong_dom[0]}", msg="")
-                resp.headers["Cache-Control"] = "no-store"
-                return resp
+                return render_students(request, status=400,
+                                       error=f"Email must end with {format_domains(domain)}: {wrong_dom[0]}")
         generated: list[tuple[str, str]] = []
         skipped = 0
         for e in seen:
@@ -653,24 +659,22 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         if generated:
             store.audit(actor, "generate_codes", f"{len(generated)} student(s)")
         msg = f"Generated {len(generated)} code(s)." + (f" Skipped {skipped} who already have a code." if skipped else "")
-        resp = render(request, "admin/codes.html", codes=store.list_access_codes(), generated=generated,
-                      error="", msg=msg)
-        resp.headers["Cache-Control"] = "no-store"
-        return resp
+        return render_students(request, generated=generated, msg=msg)
 
     @app.post("/admin/codes/reset", response_class=HTMLResponse)
     async def reset_code(request: Request, csrf: str = Form(""), email: str = Form("")):
         actor = admin_post(request, csrf)
         email = email.strip().lower()
         if not EMAIL_RE.match(email):
-            return go(request, "/admin/codes", "Invalid email address.")
+            return go(request, "/admin/students", "Invalid email address.")
         code = auth.generate_access_code()
         store.set_access_code(email, auth.hash_access_code(code), actor)
         store.audit(actor, "reset_code", email)
-        resp = render(request, "admin/codes.html", codes=store.list_access_codes(), generated=[(email, code)],
-                      error="", msg=f"Generated a new code for {email}. Any previous session was invalidated.")
-        resp.headers["Cache-Control"] = "no-store"
-        return resp
+        return render_students(
+            request,
+            generated=[(email, code)],
+            msg=f"Generated a new code for {email}. Any previous session was invalidated.",
+        )
 
     @app.post("/admin/codes/revoke")
     async def revoke_code(request: Request, csrf: str = Form(""), email: str = Form("")):
@@ -678,8 +682,8 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         email = email.strip().lower()
         if store.delete_access_code(email):
             store.audit(actor, "revoke_code", email)
-            return go(request, "/admin/codes", f"Revoked access code for {email}.")
-        return go(request, "/admin/codes", "No code found for that email.")
+            return go(request, "/admin/students", f"Revoked access code for {email}.")
+        return go(request, "/admin/students", "No code found for that email.")
 
     # ------------------------------------------------------------ transcript exports
     @app.get("/admin/transcripts", response_class=HTMLResponse)
