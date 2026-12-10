@@ -154,6 +154,7 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
                       test_count=store.count_test_submissions(), all_count=store.count_all_submissions(),
                       access_code_count=len(store.list_access_codes()),
                       group_of=group_of, has_personal_pw=bool(store.get_admin_password(actor)),
+                      pw_flash=request.session.pop("pw_flash", None),
                       fixed_admins=sorted(fixed), extra_admins=sorted(extra), msg=request.session.pop("flash", ""))
         resp.headers["Cache-Control"] = "no-store"
         return resp
@@ -206,21 +207,26 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
     async def change_own_password(request: Request, csrf: str = Form(""), current_password: str = Form(""),
                                   new_password: str = Form(""), confirm_password: str = Form("")):
         actor = admin_post(request, csrf)
+
+        def pw_back(ok: bool, text: str) -> RedirectResponse:
+            request.session["pw_flash"] = {"ok": ok, "text": text}
+            return RedirectResponse("/admin#account-pw", 303)
+
         if settings.sso_mode == "oidc":
-            return go(request, "/admin#pilot", "Passwords are managed by Microsoft Entra SSO.")
+            return pw_back(False, "Passwords are managed by Microsoft Entra SSO.")
         if not auth.verify_admin_current_password(app, actor, current_password):
-            return go(request, "/admin#pilot", "Current password is incorrect.")
+            return pw_back(False, "Current password is incorrect. Your password was not changed.")
         if len(new_password) < 8:
-            return go(request, "/admin#pilot", "New password must be at least 8 characters.")
+            return pw_back(False, "New password must be at least 8 characters. Your password was not changed.")
         if len(new_password) > 200:
-            return go(request, "/admin#pilot", "New password is too long.")
+            return pw_back(False, "New password is too long. Your password was not changed.")
         if new_password != confirm_password:
-            return go(request, "/admin#pilot", "New password and confirmation did not match.")
+            return pw_back(False, "New password and confirmation did not match. Your password was not changed.")
         pw_hash = auth.hash_password(new_password)
         store.set_admin_password(actor, pw_hash)
         request.session["pw_sig"] = pw_hash[:16]
         store.audit(actor, "change_password", "updated personal admin password")
-        return go(request, "/admin#pilot", "Your password has been updated. Other sessions on this account will need to sign in again.")
+        return pw_back(True, "Your password has been updated. Other sessions on this account will need to sign in again.")
 
     # ------------------------------------------------------------ mode and key
     @app.post("/admin/mode")
