@@ -95,7 +95,7 @@ If Microsoft Entra SSO isn't set up, set `SSO_MODE=codes` and `ADMIN_LOGIN_PASSW
 Set `SSO_MODE=oidc` plus `ENTRA_TENANT_ID`, `ENTRA_CLIENT_ID`, `ENTRA_CLIENT_SECRET` from IT's app registration. The redirect URI registered with IT must be `https://<host>/auth/callback`; on Railway it's worked out from `RAILWAY_PUBLIC_DOMAIN`, otherwise set `ENTRA_REDIRECT_URI`.
 
 - Sign-in is the authorization code flow with PKCE, single tenant. The server checks the ID token's signature (Microsoft's published keys), issuer, audience, tenant, nonce and expiry.
-- The email comes from the first of `preferred_username`, `email`, `upn` (change with `ENTRA_EMAIL_CLAIMS`), lowercased, and must end in `@STUDENT_EMAIL_DOMAIN`. It must match `STUDENT_EMAIL` in the pasted block, so check with IT which claim holds the `lastname+initial@huntington.edu` form.
+- The email comes from the first of `preferred_username`, `email`, `upn` (change with `ENTRA_EMAIL_CLAIMS`), lowercased, and must end in `@STUDENT_EMAIL_DOMAIN`. That signed-in email is sent to SynovAI (`on_behalf_of`), so check with IT which claim matches your SynovAI class roster. (`STUDENT_EMAIL` is optional in the pasted block.)
 - Sign-in always asks which account to use, and Sign out also signs out of Microsoft, so shared lab computers don't carry the last student's account over.
 - `TEST_LOGIN_PASSWORD` and `DEV_LOGIN_ALLOWED_EMAILS` aren't used in this mode.
 

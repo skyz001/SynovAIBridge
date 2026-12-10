@@ -50,6 +50,13 @@ def test_group_is_optional():
     assert parse_block(make_block()).group == "Group 1"  # still read when present
 
 
+def test_student_email_is_optional():
+    s = parse_block(make_block(email=None), "huntington.edu")
+    assert s.student_email == ""
+    assert s.molecule_name == "procaine"
+    assert parse_block(make_block(), "huntington.edu").student_email == "jdoe@huntington.edu"
+
+
 def test_unknown_field():
     assert "Unknown field 'COLOR'" in errs(make_block(extra_fields="COLOR: blue\n"))
 

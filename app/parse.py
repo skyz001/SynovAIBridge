@@ -2,7 +2,7 @@
 
 See boodlebox-bot-instructions.md. Rules:
 - Text outside the block is ignored.
-- Field names are case-insensitive; each field exactly once (GROUP is optional); no unknown fields.
+- Field names are case-insensitive; each field exactly once (STUDENT_EMAIL and GROUP are optional); no unknown fields.
 - Any problem -> ParseError with a list of plain-language messages. Never guess.
 """
 from __future__ import annotations
@@ -21,9 +21,10 @@ FIELD_RE = re.compile(r"^([A-Za-z_]+)\s*:\s*(.*)$")
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 
 FIELDS = ["STUDENT_EMAIL", "GROUP", "MOLECULE_NAME", "SMILES", "ROUTE_STEPS", "RATIONALE"]
-# GROUP is optional: the instructor sets the submitting group in the control panel, and that
-# setting wins. A GROUP line is still accepted (older bot output) and kept for the record.
-OPTIONAL_FIELDS = {"GROUP"}
+# STUDENT_EMAIL and GROUP are optional: the signed-in session email is always used for SynovAI
+# API calls, and the instructor's panel setting sets the submitting group. Both lines are still
+# accepted when present (older bot output) and kept for the record.
+OPTIONAL_FIELDS = {"STUDENT_EMAIL", "GROUP"}
 MAX_NAME = 120
 MAX_BLOCK_CHARS = 400_000  # generous; a long chat is still well under this
 

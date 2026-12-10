@@ -213,10 +213,10 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
             sub = parse_block(block, settings.student_email_domain)
         except ParseError as exc:
             return fail(exc.errors)
-        if sub.student_email != email:
+        if sub.student_email and sub.student_email != email:
             return fail([f"The block is for {sub.student_email}, but you're signed in as {email}. "
                          "You can only submit your own block. If the bot got your email wrong, "
-                         "tell it the right one and ask for a new block."])
+                         "ask for a new block or remove the STUDENT_EMAIL line."])
 
         result = await run_in_threadpool(chem.check, sub.smiles, sub.molecule_name, settings.name_check,
                                          name_resolver)

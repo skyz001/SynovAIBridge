@@ -99,6 +99,21 @@ def test_email_must_match_sso(env):
     assert mock.calls == []
 
 
+def test_block_without_student_email_uses_signed_in_email(env):
+    c, app, mock, _ = env
+    csrf = login(c, "jdoe@huntington.edu")
+    r = paste(c, csrf, make_block(email=None))
+    assert "/confirm/" in str(r.url)
+    sid = sub_id(r)
+    r = c.post(f"/confirm/{sid}", data={"route_steps": 4, "class_project": "mockproj001", "csrf": csrf})
+    assert "/status/" in str(r.url)
+    s = app.state.store.get(sid)
+    assert s["sso_email"] == "jdoe@huntington.edu"
+    assert s["block_email"] == ""
+    assert ("POST", "/execute") in mock.calls
+    assert next(iter(mock.jobs.values())).email == "jdoe@huntington.edu"
+
+
 def test_parse_errors_shown_and_nothing_sent(env):
     c, _, mock, _ = env
     csrf = login(c)
