@@ -1,13 +1,22 @@
 <aside class="rail" aria-label="Instructor console navigation">
-  <p class="rail-title">INSTRUCTOR CONSOLE</p>
+  <div class="rail-head">
+    <svg class="rail-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+      <path d="M2.5 4.25h11M2.5 8h11M2.5 11.75h11"/>
+    </svg>
+    <span class="rail-title">CONSOLE</span>
+  </div>
   <nav class="rail-nav">
-    <a href="/admin" class="{% if page == 'dash' %}on{% endif %}"><span class="rail-idx">01</span><span>Overview</span></a>
-    <a href="/admin/submissions" class="{% if page == 'subs' %}on{% endif %}"><span class="rail-idx">02</span><span>Submissions</span></a>
-    <a href="/admin/students" class="{% if page == 'students' %}on{% endif %}"><span class="rail-idx">03</span><span>Students</span></a>
-    <a href="/admin/transcripts" class="{% if page == 'transcripts' %}on{% endif %}"><span class="rail-idx">04</span><span>Transcripts</span></a>
-    <a href="/admin/traffic" class="{% if page == 'traffic' %}on{% endif %}"><span class="rail-idx">05</span><span>SynovAI traffic</span></a>
-    <a href="/admin/audit" class="{% if page == 'audit' %}on{% endif %}"><span class="rail-idx">06</span><span>Activity log</span></a>
+    <a href="/admin" title="Overview" class="{% if page == 'dash' %}on{% endif %}"><span class="rail-idx">01</span><span class="rail-label">Overview</span></a>
+    <a href="/admin/submissions" title="Submissions" class="{% if page == 'subs' %}on{% endif %}"><span class="rail-idx">02</span><span class="rail-label">Submissions</span></a>
+    <a href="/admin/students" title="Students" class="{% if page == 'students' %}on{% endif %}"><span class="rail-idx">03</span><span class="rail-label">Students</span></a>
+    <a href="/admin/transcripts" title="Transcripts" class="{% if page == 'transcripts' %}on{% endif %}"><span class="rail-idx">04</span><span class="rail-label">Transcripts</span></a>
+    <a href="/admin/traffic" title="SynovAI traffic" class="{% if page == 'traffic' %}on{% endif %}"><span class="rail-idx">05</span><span class="rail-label">SynovAI traffic</span></a>
+    <a href="/admin/audit" title="Activity log" class="{% if page == 'audit' %}on{% endif %}"><span class="rail-idx">06</span><span class="rail-label">Activity log</span></a>
   </nav>
+  <div class="rail-dot-bar" aria-hidden="true" title="Mode: {{ 'Publish' if mode == 'live' else 'Test' }} · SynovAI: {{ 'Paused' if panel.synovai_paused == '1' else 'Active' }}">
+    <span class="rail-dot {{ 'bad' if panel.synovai_paused == '1' else 'ok' }}"></span>
+    <span class="rail-mode-tag">{{ 'LIVE' if mode == 'live' else 'TEST' }}</span>
+  </div>
   <div class="rail-meta">
     <div class="rail-kv"><span>MODE</span><strong>{{ 'PUBLISH' if mode == 'live' else 'TEST' }}</strong></div>
     <div class="rail-kv"><span>TOOL</span><strong>{{ 'SUPERSAMPLE' if panel.run_tool == 'super_sample' else 'ROUTE' }}</strong></div>

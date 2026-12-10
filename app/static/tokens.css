@@ -40,7 +40,8 @@
   /* Layout widths */
   --shell-max: 1180px;
   --admin-max: 1380px;
-  --rail-width: 224px;
+  --rail-collapsed: 54px;
+  --rail-width: 214px;
   --topbar-height: 52px;
 
   /* Light theme */
