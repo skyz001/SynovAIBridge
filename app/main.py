@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import logging
 from contextlib import asynccontextmanager
@@ -24,7 +26,10 @@ from .config import Settings, load_settings
 from .mode import MODE_LABELS, Bridge
 from .parse import ParseError, parse_block
 from .store import Store, now_iso
-from .synovai import RUN_TOOLS, SCORING_PROFILES, SCORING_PROFILE_IDS, TOOL_LABELS, MockBackend, SynovAIError
+from .synovai import (
+    FAILURE_MODES, FAILURE_MODE_LABELS, OUTCOME_STATUSES, OUTCOME_STATUS_LABELS,
+    RUN_TOOLS, SCORING_PROFILES, SCORING_PROFILE_IDS, TOOL_LABELS, MockBackend, SynovAIError,
+)
 
 log = logging.getLogger("synovaibridge")
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -116,6 +121,8 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
         mode = bridge.mode
         ctx.update(mode=mode, mode_label=MODE_LABELS[mode], live_blocked=bridge.live_blocked,
                    tool_labels=TOOL_LABELS, scoring_profiles=SCORING_PROFILES,
+                   outcome_statuses=OUTCOME_STATUSES, outcome_status_labels=OUTCOME_STATUS_LABELS,
+                   failure_modes=FAILURE_MODES, failure_mode_labels=FAILURE_MODE_LABELS,
                    has_read_key=bool(bridge.read_key()))
         ctx.update(request=request, email=auth.current_email(request), settings=settings,
                    is_instructor=auth.is_instructor(request), labels=STATUS_LABELS,
@@ -407,7 +414,9 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
         # This page only reads the database; the background poller talks to SynovAI.
         routes = explain.parse_result(sub.get("job_result")) if sub["status"] in ("done", "approved") else None
         exec_meta = _parse_json(sub.get("execute_meta"))
+        outcomes = store.list_outcomes(sub_id=sub_id) if sub["status"] in ("done", "approved") else []
         return render(request, "status.html", sub=sub, routes=routes, exec_meta=exec_meta,
+                      outcomes=outcomes, msg=request.session.pop("flash", ""),
                       elapsed=elapsed_text(sub.get("submitted_at")))
 
     @app.get("/mol.svg")
@@ -569,6 +578,122 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
         bridge.set_tier2_cache(ckey, data)
         return JSONResponse({"ok": True, "data": data}, headers={"Cache-Control": "no-store"})
 
+    # ------------------------------------------------------------ Post-Lab Outcome Logger (Tier 3)
+    @app.post("/submissions/{sub_id}/outcomes")
+    async def log_outcome(request: Request, sub_id: int, csrf: str = Form(""),
+                          route_number: int = Form(1), status: str = Form("RAN_SUCCESS"),
+                          yield_pct: str = Form(""), failure_mode: str = Form("NONE"),
+                          failed_at_step: str = Form(""), reagents: str = Form(""),
+                          solvent: str = Form(""), temperature: str = Form(""),
+                          time_text: str = Form(""), notes: str = Form(""),
+                          next_url: str = Form("")):
+        sub = own(request, sub_id)
+        auth.check_csrf(request, csrf)
+        actor = auth.current_email(request) or ""
+        is_adm = auth.is_instructor(request)
+        adm_on = store.setting("feat_outcomes_admin") == "1"
+        stu_on = store.setting("feat_outcomes_student") == "1"
+        if not ((adm_on or stu_on) if is_adm else stu_on):
+            raise HTTPException(404, "Lab outcome logging is turned off.")
+        dest = (f"/admin/submissions/{sub_id}" if (is_adm and next_url.startswith("/admin")) else f"/status/{sub_id}")
+        if sub["status"] not in ("done", "approved"):
+            request.session["flash"] = "Outcomes can be logged once routes have finished."
+            return RedirectResponse(dest, 303)
+        st_code = status if status in OUTCOME_STATUS_LABELS else "RAN_SUCCESS"
+        fm_code = failure_mode if failure_mode in FAILURE_MODE_LABELS else "NONE"
+        yp: Optional[float] = None
+        if yield_pct.strip():
+            try:
+                yp = max(0.0, min(100.0, float(yield_pct.strip())))
+            except ValueError:
+                yp = None
+        fstep: Optional[int] = None
+        if failed_at_step.strip().isdigit():
+            fstep = max(0, int(failed_at_step.strip()))
+        cond = {k: v.strip()[:200] for k, v in (
+            ("reagents", reagents), ("solvent", solvent),
+            ("temperature", temperature), ("time", time_text),
+        ) if v.strip()}
+        route_idx_zero = max(0, int(route_number) - 1)
+        oid = store.create_outcome(
+            sub_id=sub_id, sso_email=actor, route_index=route_idx_zero, status=st_code,
+            yield_pct=yp, failure_mode=fm_code, failed_at_step=fstep,
+            conditions=json.dumps(cond), notes=notes.strip()[:2000],
+        )
+        # Attempt automatic SynovAI flywheel sync when an instructor key (or mock client) is available.
+        sync_note = "Saved locally."
+        run_mode = sub.get("run_mode") or "mock"
+        client = bridge.read_client_for(run_mode) if sub.get("job_id") else None
+        if client is not None and (run_mode == "mock" or not bridge.live_pause_reason()):
+            payload_item = _outcome_to_synovai(store.get_outcome(oid))
+            try:
+                await client.submit_outcomes([payload_item], source="outcome_log", actor=actor)
+                store.mark_outcome_synced(oid)
+                sync_note = "Saved and synced to SynovAI."
+            except SynovAIError as exc:
+                store.mark_outcome_synced(oid, error=f"{exc.code}: {exc.message}")
+                sync_note = "Saved locally (SynovAI sync can be retried by your instructor)."
+        request.session["flash"] = f"Bench outcome logged for Route {route_idx_zero + 1}. {sync_note}"
+        return RedirectResponse(dest + "#outcomes", 303)
+
+    # ------------------------------------------------------------ Signed SynovAI Webhook Receiver
+    @app.post("/webhooks/synovai")
+    async def synovai_webhook(request: Request):
+        raw = await request.body()
+        sig = (request.headers.get("x-synovai-signature") or "").strip()
+        event_hdr = (request.headers.get("x-synovai-event") or "").strip()
+        secret = bridge.webhook_secret()
+        if not secret:
+            store.log_webhook_delivery(event=event_hdr or "unknown", verified=False,
+                                       handled="rejected", detail="no webhook secret configured")
+            return JSONResponse({"ok": False, "error": "webhook_not_configured"}, status_code=401)
+        expected = "sha256=" + hmac.new(secret.encode("utf-8"), raw, hashlib.sha256).hexdigest()
+        if not sig or not hmac.compare_digest(expected, sig):
+            store.log_webhook_delivery(event=event_hdr or "unknown", verified=False,
+                                       handled="rejected", detail="invalid HMAC signature")
+            return JSONResponse({"ok": False, "error": "invalid_signature"}, status_code=401)
+        try:
+            body = json.loads(raw.decode("utf-8")) if raw else {}
+        except ValueError:
+            store.log_webhook_delivery(event=event_hdr or "unknown", verified=True,
+                                       handled="bad_json", detail="malformed JSON body")
+            return JSONResponse({"ok": False, "error": "invalid_json"}, status_code=400)
+        event = event_hdr or str(body.get("event") or body.get("type") or "unknown")
+        data = body.get("data") if isinstance(body.get("data"), dict) else body
+        job_id = str(data.get("job_id") or data.get("task_id") or body.get("job_id") or body.get("task_id") or "")
+
+        if event in ("task.completed", "task.failed") and job_id:
+            sub = store.get_by_job_id(job_id)
+            if not sub:
+                store.log_webhook_delivery(event=event, job_id=job_id, verified=True,
+                                           handled="ignored", detail="job not tracked in this bridge")
+                return JSONResponse({"ok": True, "handled": "ignored"})
+            if sub["status"] in ("done", "approved", "failed", "void", "cancelled"):
+                store.log_webhook_delivery(event=event, job_id=job_id, verified=True,
+                                           handled="duplicate", detail=f"sub #{sub['id']} already {sub['status']}")
+                return JSONResponse({"ok": True, "handled": "duplicate"})
+            client = bridge.client_for(sub.get("run_mode"))
+            if client is None:
+                store.log_webhook_delivery(event=event, job_id=job_id, verified=True,
+                                           handled="deferred", detail="no client available to fetch job result")
+                return JSONResponse({"ok": True, "handled": "deferred"})
+            try:
+                job = await client.get_job(job_id, max_wait=10.0, source="webhook_fetch", actor=sub["sso_email"])
+                poller.apply_job(store, sub, job)
+                store.log_webhook_delivery(event=event, job_id=job_id, verified=True,
+                                           handled="applied", detail=f"sub #{sub['id']} -> {job.get('status')}")
+                return JSONResponse({"ok": True, "handled": "applied", "status": job.get("status")})
+            except SynovAIError as exc:
+                # Return 200 so SynovAI does not deactivate the endpoint on transient fetch errors;
+                # reconciliation poller will catch it cleanly.
+                store.log_webhook_delivery(event=event, job_id=job_id, verified=True,
+                                           handled="fetch_error", detail=f"{exc.code}: {exc.message}")
+                return JSONResponse({"ok": True, "handled": "fetch_error"})
+
+        store.log_webhook_delivery(event=event, job_id=job_id, verified=True,
+                                   handled="logged", detail="acknowledged")
+        return JSONResponse({"ok": True, "handled": "logged"})
+
     admin.add_routes(app, store=store, bridge=bridge, settings=settings, render=render, svg=_svg,
                      poller_status=poller_status, labels=STATUS_LABELS)
 
@@ -715,6 +840,27 @@ def _parse_json(raw: Optional[str]) -> dict:
         return v if isinstance(v, dict) else {}
     except ValueError:
         return {}
+
+
+def _outcome_to_synovai(row: dict) -> dict:
+    """Convert a stored lab_outcomes row into a SynovAI POST /outcomes item (0-based route_index)."""
+    item: dict = {
+        "task_id": row["job_id"],
+        "route_index": int(row["route_index"]),
+        "status": row["status"],
+        "failure_mode": row.get("failure_mode") or "NONE",
+        "external_id": f"synovaibridge-outcome-{row['id']}",
+    }
+    if row.get("yield_pct") is not None:
+        item["yield_pct"] = float(row["yield_pct"])
+    if row.get("failed_at_step") is not None:
+        item["failed_at_step"] = int(row["failed_at_step"])
+    cond = _parse_json(row.get("conditions"))
+    if row.get("notes"):
+        cond["notes"] = row["notes"]
+    if cond:
+        item["conditions"] = cond
+    return item
 
 
 def _allowance_view(bridge: Bridge, subs: list[dict], email: str, tool: str) -> Optional[dict]:

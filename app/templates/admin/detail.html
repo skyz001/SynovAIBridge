@@ -77,6 +77,99 @@
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <button class="secondary">Check SynovAI now</button>
       </form>
+      <hr class="rule">
+      <div id="stage-panel">
+        <div class="inline space-between">
+          <span class="field-label mb-0">SynovAI pipeline stage</span>
+          <button type="button" class="btn-sm" id="load-stages-btn" onclick="loadProjectStages({{ sub.id }})">Load stages</button>
+        </div>
+        {% if pipeline_stage and pipeline_stage.stage_name %}
+        <p class="small mt-2">
+          <span class="pill {{ 'queued' if pipeline_stage.status == 'pending_approval' else 'done' }}">{{ pipeline_stage.stage_name }}</span>
+          {% if pipeline_stage.status == 'pending_approval' %}<span class="mono small muted">pending owner approval ({{ pipeline_stage.decision_id }})</span>{% endif %}
+        </p>
+        {% else %}
+        <p class="muted small mt-1">Click <em>Load stages</em> to view or move this run's SynovAI pipeline stage (requires a full instructor key in Publish mode).</p>
+        {% endif %}
+        <div id="stage-status" class="muted small mt-2" hidden></div>
+        <div id="stage-controls" class="mt-3" hidden>
+          <form method="post" action="/admin/submissions/{{ sub.id }}/stage" id="stage-move-form">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="project_id" id="stage-project-id" value="{{ pipeline_stage.project_id if pipeline_stage else '' }}">
+            <input type="hidden" name="stage_name" id="stage-name-hidden" value="">
+            <div class="inline align-end">
+              <div class="field mb-0">
+                <label class="field-label" for="stage-select">Move to stage</label>
+                <select id="stage-select" name="stage_id" class="input-sm" onchange="syncStageName()"></select>
+              </div>
+              <button class="secondary">Move</button>
+            </div>
+          </form>
+          <details class="mt-3">
+            <summary>Add custom stage to project</summary>
+            <form method="post" action="/admin/submissions/{{ sub.id }}/stages/create" class="mt-2">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="project_id" id="stage-create-pid" value="{{ pipeline_stage.project_id if pipeline_stage else '' }}">
+              <div class="field">
+                <label class="field-label" for="new-stage-name">Stage name</label>
+                <input id="new-stage-name" class="input-full" type="text" name="name" maxlength="80" placeholder="e.g. Safety review" required>
+              </div>
+              <p><label class="check-row small"><input type="checkbox" name="requires_approval" value="1"> Requires project-owner approval to enter</label></p>
+              <button class="btn-sm">Add stage</button>
+            </form>
+          </details>
+        </div>
+      </div>
+      <script>
+      function syncStageName(){
+        var sel = document.getElementById("stage-select");
+        var hid = document.getElementById("stage-name-hidden");
+        if(sel && hid && sel.selectedOptions.length){
+          hid.value = sel.selectedOptions[0].dataset.name || sel.selectedOptions[0].textContent;
+        }
+      }
+      function loadProjectStages(sid){
+        var btn = document.getElementById("load-stages-btn");
+        var st = document.getElementById("stage-status");
+        var box = document.getElementById("stage-controls");
+        var sel = document.getElementById("stage-select");
+        if(btn){ btn.disabled = true; btn.textContent = "Loading…"; }
+        st.hidden = false; st.className = "muted small mt-2"; st.textContent = "Loading project stages from SynovAI…";
+        fetch("/admin/submissions/" + sid + "/stages.json", {credentials: "same-origin"})
+          .then(function(r){ return r.json(); })
+          .then(function(d){
+            if(!d.ok){
+              st.className = "status-closed small mt-2";
+              st.textContent = d.error || "Could not load stages.";
+              box.hidden = true;
+              return;
+            }
+            var pid = (d.project && d.project.id) ? d.project.id : "";
+            document.getElementById("stage-project-id").value = pid;
+            document.getElementById("stage-create-pid").value = pid;
+            sel.innerHTML = "";
+            (d.stages || []).forEach(function(s){
+              var opt = document.createElement("option");
+              opt.value = s.id;
+              opt.dataset.name = s.name;
+              opt.textContent = s.name + (s.requires_approval ? " (approval req.)" : "");
+              sel.appendChild(opt);
+            });
+            var clr = document.createElement("option");
+            clr.value = "__clear__"; clr.dataset.name = ""; clr.textContent = "— Clear stage —";
+            sel.appendChild(clr);
+            syncStageName();
+            st.className = "mono small muted mt-2";
+            st.textContent = "Loaded " + (d.stages || []).length + " stage(s) from " + ((d.project && d.project.name) || pid) + ".";
+            box.hidden = false;
+          })
+          .catch(function(){
+            st.className = "status-closed small mt-2";
+            st.textContent = "Network error loading stages.";
+          })
+          .finally(function(){ if(btn){ btn.disabled = false; btn.textContent = "Load stages"; } });
+      }
+      </script>
       {% endif %}
       {% if result.pretty %}<details class="mt-3"><summary>Raw result from SynovAI</summary><pre class="transcript">{{ result.pretty }}</pre></details>{% endif %}
       <p class="muted small mt-3">Approve or reject routes in SynovAI; approvals sync within ~5 minutes.</p>
@@ -152,6 +245,7 @@
   <div>
     {% include "_routes.html" %}
     {% set t2_view = 'admin' %}{% include "_tier2.html" %}
+    {% set t2_view = 'admin' %}{% include "_outcomes.html" %}
 
     <section class="panel">
       <div class="panel-head">

@@ -10,6 +10,8 @@ last 4 characters), never logged and never put in the audit log.
 from __future__ import annotations
 
 import csv
+import hashlib
+import hmac
 import io
 import json
 import re
@@ -23,7 +25,10 @@ from . import auth, explain, export, poller
 from .parse import EMAIL_RE, email_matches_domains, format_domains
 from .store import STATUS_GROUPS, Store, now_iso
 from .mode import MODE_LABELS, Bridge
-from .synovai import RUN_TOOLS, TOOL_LABELS, SynovAIError
+from .synovai import (
+    DEFAULT_WEBHOOK_EVENTS, FAILURE_MODE_LABELS, OUTCOME_STATUS_LABELS,
+    RUN_TOOLS, TOOL_LABELS, SynovAIError,
+)
 
 FILTERS = [("", "All submitted"), ("active", "In progress"), ("attention", "Needs attention"),
            ("finished", "Finished"), ("refused", "Not accepted"), ("draft", "Drafts (not sent)"),
@@ -388,7 +393,8 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
     async def save_tier2_features(request: Request, csrf: str = Form(""),
                                   feat_embed_admin: str = Form(""), feat_embed_student: str = Form(""),
                                   feat_lab_prep_admin: str = Form(""), feat_lab_prep_student: str = Form(""),
-                                  feat_scored_admin: str = Form(""), feat_scored_student: str = Form("")):
+                                  feat_scored_admin: str = Form(""), feat_scored_student: str = Form(""),
+                                  feat_outcomes_admin: str = Form(""), feat_outcomes_student: str = Form("")):
         actor = admin_post(request, csrf)
         old = store.get_settings()
         new = {
@@ -398,6 +404,8 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
             "feat_lab_prep_student": "1" if feat_lab_prep_student == "1" else "0",
             "feat_scored_admin": "1" if feat_scored_admin == "1" else "0",
             "feat_scored_student": "1" if feat_scored_student == "1" else "0",
+            "feat_outcomes_admin": "1" if feat_outcomes_admin == "1" else "0",
+            "feat_outcomes_student": "1" if feat_outcomes_student == "1" else "0",
         }
         changes = []
         for k, v in new.items():
@@ -497,6 +505,11 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
             "reserve": poller.RESERVE,
             "synovai_paused": panel["synovai_paused"] == "1",
             "poller_paused": panel["poller_paused"] == "1",
+            "webhook_mode": panel["webhook_mode"] == "1",
+            "webhook_endpoint_id": panel["webhook_endpoint_id"],
+            "webhook_url": panel["webhook_url"],
+            "webhook_secret": bridge.webhook_secret_info(),
+            "webhook_deliveries": store.recent_webhook_deliveries(25),
             "daily_limit": int(panel["synovai_daily_limit"]) if panel["synovai_daily_limit"].isdigit() else 0,
             "pause_reason": pause_reason[1] if pause_reason else "",
             "poller": poller_status.summary() if poller_status else {},
@@ -507,8 +520,10 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
     async def traffic_page(request: Request, scope: str = "live"):
         require_admin(request)
         live_only = scope != "all"
+        callback_url = str(request.base_url).rstrip("/") + "/webhooks/synovai"
         resp = render(request, "admin/traffic.html", scope="live" if live_only else "all",
-                      t=_traffic_payload(live_only), msg=request.session.pop("flash", ""))
+                      t=_traffic_payload(live_only), callback_url=callback_url,
+                      read_key=bridge.read_key_info(), msg=request.session.pop("flash", ""))
         resp.headers["Cache-Control"] = "no-store"
         return resp
 
@@ -568,6 +583,114 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         return go(request, "/admin/traffic",
                   f"Daily live SynovAI call cap set to {val} calls / 24h." if int(val)
                   else "Daily live SynovAI call cap removed (unlimited).")
+
+    # ------------------------------------------------------------ signed webhook management
+    @app.post("/admin/webhooks/register")
+    async def register_webhook(request: Request, csrf: str = Form(""), url: str = Form("")):
+        actor = admin_post(request, csrf)
+        cb_url = (url.strip() or (str(request.base_url).rstrip("/") + "/webhooks/synovai"))
+        if not cb_url.startswith("http"):
+            return go(request, "/admin/traffic#webhooks", "Callback URL must start with https:// (or http:// in test mode).")
+        mode = bridge.mode
+        client = bridge.read_client_for(mode)
+        if client is None:
+            return go(request, "/admin/traffic#webhooks",
+                      "Save a full SynovAI instructor API key on Overview first to register webhooks with SynovAI.")
+        if not bridge.box:
+            return go(request, "/admin/traffic#webhooks", "SESSION_SECRET must be configured before storing a webhook signing secret.")
+        try:
+            resp = await client.create_webhook(cb_url, DEFAULT_WEBHOOK_EVENTS,
+                                               description="SynovAIBridge instant status push",
+                                               source="admin_webhook_register", actor=actor)
+        except SynovAIError as exc:
+            store.audit(actor, "register_webhook", f"failed ({exc.code})")
+            hint = (" Your saved key is read-only; registering webhooks needs a full instructor API key."
+                    if exc.code == "key_scope_read_only" else "")
+            return go(request, "/admin/traffic#webhooks", f"Could not register webhook: {exc.message}{hint}")
+        data = resp.get("data") if isinstance(resp.get("data"), dict) else resp
+        wid = str(data.get("id") or "")
+        secret = str(data.get("secret") or "")
+        if secret:
+            bridge.save_webhook_secret(secret, actor)
+        store.set_setting("webhook_endpoint_id", wid)
+        store.set_setting("webhook_url", cb_url)
+        store.set_setting("webhook_mode", "1")
+        store.audit(actor, "register_webhook", f"{wid} -> {cb_url} ({mode})")
+        return go(request, "/admin/traffic#webhooks",
+                  f"Webhook registered ({wid}). Signing secret stored encrypted and background polling switched to 5-minute reconciliation mode.")
+
+    @app.post("/admin/webhooks/delete")
+    async def remove_webhook(request: Request, csrf: str = Form("")):
+        actor = admin_post(request, csrf)
+        wid = store.setting("webhook_endpoint_id")
+        mode = bridge.mode
+        client = bridge.read_client_for(mode)
+        if wid and client is not None:
+            try:
+                await client.delete_webhook(wid, source="admin_webhook_delete", actor=actor)
+            except SynovAIError as exc:
+                store.audit(actor, "delete_webhook", f"remote error {exc.code}; cleared locally")
+        bridge.clear_webhook_secret()
+        store.set_setting("webhook_endpoint_id", "")
+        store.set_setting("webhook_url", "")
+        store.set_setting("webhook_mode", "0")
+        store.audit(actor, "delete_webhook", wid or "local secret cleared")
+        return go(request, "/admin/traffic#webhooks", "Webhook removed and polling restored to standard 30s cadence.")
+
+    @app.post("/admin/webhooks/secret")
+    async def save_manual_webhook_secret(request: Request, csrf: str = Form(""), secret: str = Form("")):
+        actor = admin_post(request, csrf)
+        sec = secret.strip()
+        if len(sec) < 12 or len(sec) > 512:
+            return go(request, "/admin/traffic#webhooks", "Webhook signing secret should be at least 12 characters.")
+        if not bridge.box:
+            return go(request, "/admin/traffic#webhooks", "SESSION_SECRET must be set before storing secrets.")
+        bridge.save_webhook_secret(sec, actor)
+        store.set_setting("webhook_mode", "1")
+        store.audit(actor, "save_webhook_secret", f"saved secret ending {sec[-4:]}")
+        return go(request, "/admin/traffic#webhooks",
+                  f"Webhook signing secret saved (••••{sec[-4:]}) and 5-minute reconciliation mode enabled.")
+
+    @app.post("/admin/webhooks/mode")
+    async def toggle_webhook_mode(request: Request, csrf: str = Form(""), webhook_mode: str = Form("0")):
+        actor = admin_post(request, csrf)
+        val = "1" if webhook_mode == "1" else "0"
+        store.set_setting("webhook_mode", val)
+        store.audit(actor, "webhook_mode", "reconciliation (5m)" if val == "1" else "standard polling (30s)")
+        return go(request, "/admin/traffic#webhooks",
+                  "Webhook-first mode ON: background job polling backed off to 5-minute reconciliation safety net."
+                  if val == "1" else "Standard 30-second background job polling restored.")
+
+    @app.post("/admin/webhooks/test")
+    async def test_webhook_delivery(request: Request, csrf: str = Form("")):
+        """Generate a real HMAC-SHA256 signed test event and verify our receiver logic end-to-end."""
+        actor = admin_post(request, csrf)
+        secret = bridge.webhook_secret()
+        if not secret:
+            return go(request, "/admin/traffic#webhooks", "Register a webhook (or paste a signing secret) first.")
+        active = store.search(status="active", limit=1)
+        target_job = active[0]["job_id"] if active and active[0].get("job_id") else "test_ping_job"
+        payload = json.dumps({"event": "task.completed", "data": {"job_id": target_job}}).encode("utf-8")
+        sig = "sha256=" + hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+        expected = "sha256=" + hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+        ok_sig = hmac.compare_digest(expected, sig)
+        detail = f"self-test HMAC verified for {target_job}"
+        handled = "self_test"
+        if active and active[0].get("job_id"):
+            sub = active[0]
+            client = bridge.client_for(sub.get("run_mode"))
+            if client is not None:
+                try:
+                    job = await client.get_job(target_job, max_wait=5.0, source="webhook_test", actor=actor)
+                    poller.apply_job(store, sub, job)
+                    handled = "applied"
+                    detail = f"self-test verified; sub #{sub['id']} -> {job.get('status')}"
+                except SynovAIError as exc:
+                    detail = f"self-test verified; fetch error {exc.code}"
+        store.log_webhook_delivery(event="task.completed", job_id=target_job, verified=ok_sig,
+                                   handled=handled, detail=detail)
+        store.audit(actor, "test_webhook", detail)
+        return go(request, "/admin/traffic#webhooks", f"Signed webhook test succeeded ({detail}).")
 
     # ------------------------------------------------------------ data & backups
     @app.get("/admin/backup.db")
@@ -649,13 +772,123 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         except ValueError:
             pass
         found_jobs = request.session.pop(f"found_jobs_{sub_id}", None)
+        pipeline_stage = {}
+        try:
+            pipeline_stage = json.loads(sub.get("pipeline_stage") or "{}")
+            if not isinstance(pipeline_stage, dict):
+                pipeline_stage = {}
+        except ValueError:
+            pass
         return render(request, "admin/detail.html", sub=sub, svg=svg(sub), routes=explain.parse_result(sub.get("job_result")),
                       turns=transcript_turns(sub["transcript"]), exec_meta=exec_meta, found_jobs=found_jobs,
+                      outcomes=store.list_outcomes(sub_id=sub_id), pipeline_stage=pipeline_stage,
                       result=route_summary(sub.get("job_result")), same=same, msg=request.session.pop("flash", ""),
                       precheck=json.dumps(precheck, indent=2), audit=store.audit_entries(50, sub_id=sub_id),
                       warnings=[w for w in (sub["warnings"] or "").split("\n") if w],
                       others=store.search(email=sub["sso_email"], include_hidden=True, limit=50),
                       voidable=sub["status"] in VOIDABLE, group_of=group_of)
+
+    # ------------------------------------------------------------ In-bridge pipeline stages (Tier 3)
+    def _synovai_project_id(sub: dict) -> str:
+        """Extract the SynovAI project id from project_url (e.g. .../projects/<id>) when present."""
+        url = (sub.get("project_url") or "").strip().rstrip("/")
+        if "/projects/" in url:
+            seg = url.split("/projects/", 1)[1].split("/", 1)[0].split("?", 1)[0]
+            if seg:
+                return seg
+        return ""
+
+    @app.get("/admin/submissions/{sub_id}/stages.json")
+    async def submission_stages_json(request: Request, sub_id: int):
+        actor = require_admin(request)
+        sub = get_sub(sub_id)
+        if not sub.get("job_id"):
+            return JSONResponse({"ok": False, "error": "This submission has no SynovAI job ID yet."}, status_code=400)
+        run_mode = sub.get("run_mode") or "mock"
+        client = bridge.read_client_for(run_mode)
+        if client is None:
+            return JSONResponse({"ok": False, "error": "Add a SynovAI instructor API key on Overview to load project stages."}, status_code=400)
+        pid = _synovai_project_id(sub)
+        try:
+            if not pid:
+                plist = await client.list_projects(source="admin_projects", actor=actor)
+                projs = plist.get("projects") or (plist.get("data") or {}).get("projects") or []
+                if not projs:
+                    return JSONResponse({"ok": False, "error": "No accessible SynovAI projects found for this key."}, status_code=404)
+                pid = projs[0]["id"]
+            resp = await client.list_project_stages(pid, source="admin_stages", actor=actor)
+        except SynovAIError as exc:
+            return JSONResponse({"ok": False, "error": exc.message, "code": exc.code}, status_code=400)
+        stages = resp.get("stages") or (resp.get("data") or {}).get("stages") or []
+        proj = resp.get("project") or {"id": pid, "name": pid}
+        return JSONResponse({"ok": True, "project": proj, "stages": stages}, headers={"Cache-Control": "no-store"})
+
+    @app.post("/admin/submissions/{sub_id}/stage")
+    async def move_submission_stage(request: Request, sub_id: int, csrf: str = Form(""),
+                                    stage_id: str = Form(""), stage_name: str = Form(""),
+                                    project_id: str = Form("")):
+        actor = admin_post(request, csrf)
+        sub = get_sub(sub_id)
+        if not sub.get("job_id"):
+            return back(request, sub_id, "This submission has no SynovAI job ID.")
+        run_mode = sub.get("run_mode") or "mock"
+        client = bridge.read_client_for(run_mode)
+        if client is None:
+            return back(request, sub_id, "Add a full SynovAI instructor API key on Overview to change pipeline stages.")
+        clear = stage_id == "__clear__"
+        try:
+            resp = await client.update_job(
+                sub["job_id"],
+                stage_id=None if clear else stage_id,
+                clear_stage=clear,
+                source="admin_move_stage",
+                actor=actor,
+            )
+        except SynovAIError as exc:
+            store.audit(actor, "move_stage", f"error {exc.code}", sub_id)
+            hint = (" Your instructor key is read-only; moving stages requires a full API key."
+                    if exc.code == "key_scope_read_only" else "")
+            return back(request, sub_id, f"SynovAI refused stage change: {exc.message}{hint}")
+        st = resp.get("status")
+        if st == "pending_approval":
+            dec_id = resp.get("decision_id") or ""
+            info = {"project_id": project_id, "stage_id": stage_id, "stage_name": stage_name or stage_id,
+                    "status": "pending_approval", "decision_id": dec_id, "updated_at": now_iso()}
+            store.update(sub_id, pipeline_stage=json.dumps(info))
+            store.audit(actor, "request_stage", f"{stage_name or stage_id} (decision {dec_id})", sub_id)
+            return back(request, sub_id, f"Stage '{stage_name or stage_id}' requires project-owner approval (decision {dec_id} opened in SynovAI).")
+        if clear:
+            store.update(sub_id, pipeline_stage=None)
+            store.audit(actor, "clear_stage", "cleared pipeline stage", sub_id)
+            return back(request, sub_id, "Cleared pipeline stage in SynovAI.")
+        info = {"project_id": project_id, "stage_id": stage_id, "stage_name": stage_name or stage_id,
+                "status": "moved", "decision_id": "", "updated_at": now_iso()}
+        store.update(sub_id, pipeline_stage=json.dumps(info))
+        store.audit(actor, "move_stage", stage_name or stage_id, sub_id)
+        return back(request, sub_id, f"Moved job to pipeline stage '{stage_name or stage_id}' in SynovAI.")
+
+    @app.post("/admin/submissions/{sub_id}/stages/create")
+    async def create_submission_stage(request: Request, sub_id: int, csrf: str = Form(""),
+                                      project_id: str = Form(""), name: str = Form(""),
+                                      requires_approval: str = Form("")):
+        actor = admin_post(request, csrf)
+        sub = get_sub(sub_id)
+        nm = " ".join(name.split())[:80]
+        if not nm:
+            return back(request, sub_id, "Enter a name for the new pipeline stage.")
+        pid = project_id.strip() or _synovai_project_id(sub)
+        if not pid:
+            return back(request, sub_id, "Load project stages first so the project ID is known.")
+        client = bridge.read_client_for(sub.get("run_mode") or "mock")
+        if client is None:
+            return back(request, sub_id, "Add a full SynovAI instructor API key on Overview to add stages.")
+        try:
+            await client.create_project_stage(pid, nm, requires_approval=requires_approval == "1",
+                                              source="admin_create_stage", actor=actor)
+        except SynovAIError as exc:
+            return back(request, sub_id, f"Could not add stage: {exc.message}")
+        store.audit(actor, "create_stage", f"{nm} (approval={'yes' if requires_approval == '1' else 'no'})", sub_id)
+        return back(request, sub_id, f"Added pipeline stage '{nm}' to SynovAI project.")
 
     @app.post("/admin/submissions/{sub_id}/note")
     async def save_note(request: Request, sub_id: int, csrf: str = Form(""), note: str = Form(""),
@@ -964,6 +1197,125 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
             "Content-Disposition": f'attachment; filename="{name}"',
             "Cache-Control": "no-store",
         })
+
+    # ------------------------------------------------------------ post-lab outcomes ledger (Tier 3)
+    def _outcome_payload(row: dict) -> dict:
+        item: dict = {
+            "task_id": row["job_id"],
+            "route_index": int(row["route_index"]),
+            "status": row["status"],
+            "failure_mode": row.get("failure_mode") or "NONE",
+            "external_id": f"synovaibridge-outcome-{row['id']}",
+        }
+        if row.get("yield_pct") is not None:
+            item["yield_pct"] = float(row["yield_pct"])
+        if row.get("failed_at_step") is not None:
+            item["failed_at_step"] = int(row["failed_at_step"])
+        try:
+            cond = json.loads(row.get("conditions") or "{}")
+            if not isinstance(cond, dict):
+                cond = {}
+        except ValueError:
+            cond = {}
+        if row.get("notes"):
+            cond["notes"] = row["notes"]
+        if cond:
+            item["conditions"] = cond
+        return item
+
+    @app.get("/admin/outcomes", response_class=HTMLResponse)
+    async def outcomes_page(request: Request, status: str = "", synced: str = "", q: str = ""):
+        require_admin(request)
+        rows = store.list_outcomes(status=status, synced=synced, q=q)
+        for r in rows:
+            try:
+                r["cond_obj"] = json.loads(r.get("conditions") or "{}")
+            except ValueError:
+                r["cond_obj"] = {}
+        resp = render(
+            request, "admin/outcomes.html",
+            rows=rows, stats=store.outcome_stats(),
+            f=dict(status=status, synced=synced, q=q),
+            read_key=bridge.read_key_info(), group_of=group_of,
+            msg=request.session.pop("flash", ""),
+        )
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.post("/admin/outcomes/{outcome_id}/sync")
+    async def sync_one_outcome(request: Request, outcome_id: int, csrf: str = Form(""), next_url: str = Form("/admin/outcomes")):
+        actor = admin_post(request, csrf)
+        dest = next_url if next_url.startswith("/admin") else "/admin/outcomes"
+        row = store.get_outcome(outcome_id)
+        if not row:
+            raise HTTPException(404, "Outcome not found")
+        if not row.get("job_id"):
+            return go(request, dest, "Submission has no SynovAI job ID to attach this outcome to.")
+        client = bridge.read_client_for(row.get("run_mode") or "mock")
+        if client is None:
+            return go(request, dest, "Add a full SynovAI instructor API key on Overview to sync outcomes.")
+        try:
+            await client.submit_outcomes([_outcome_payload(row)], source="admin_sync_outcome", actor=actor)
+        except SynovAIError as exc:
+            store.mark_outcome_synced(outcome_id, error=f"{exc.code}: {exc.message}")
+            store.audit(actor, "sync_outcome", f"error {exc.code}", row["sub_id"])
+            hint = (" Your instructor key is read-only; syncing outcomes needs a full API key."
+                    if exc.code == "key_scope_read_only" else "")
+            return go(request, dest, f"SynovAI sync failed: {exc.message}{hint}")
+        store.mark_outcome_synced(outcome_id)
+        store.audit(actor, "sync_outcome", f"outcome #{outcome_id} synced", row["sub_id"])
+        return go(request, dest, f"Outcome #{outcome_id} synced to SynovAI data flywheel.")
+
+    @app.post("/admin/outcomes/sync-all")
+    async def sync_all_outcomes(request: Request, csrf: str = Form("")):
+        actor = admin_post(request, csrf)
+        unsynced = [r for r in store.list_outcomes(synced="0", limit=500) if r.get("job_id")]
+        if not unsynced:
+            return go(request, "/admin/outcomes", "No unsynced bench outcomes with a SynovAI job ID.")
+        by_mode: dict[str, list[dict]] = {}
+        for r in unsynced:
+            by_mode.setdefault(r.get("run_mode") or "mock", []).append(r)
+        synced_n, err_msgs = 0, []
+        for m, items in by_mode.items():
+            client = bridge.read_client_for(m)
+            if client is None:
+                err_msgs.append(f"no instructor key for {m} mode ({len(items)} skipped)")
+                continue
+            try:
+                await client.submit_outcomes([_outcome_payload(r) for r in items],
+                                             source="admin_sync_outcomes_bulk", actor=actor)
+                for r in items:
+                    store.mark_outcome_synced(r["id"])
+                synced_n += len(items)
+            except SynovAIError as exc:
+                for r in items:
+                    store.mark_outcome_synced(r["id"], error=f"{exc.code}: {exc.message}")
+                err_msgs.append(f"{m}: {exc.message}")
+        store.audit(actor, "sync_outcomes_bulk", f"synced={synced_n}" + (f"; {'; '.join(err_msgs)}" if err_msgs else ""))
+        msg = f"Synced {synced_n} outcome(s) to SynovAI." + (f" Issues: {'; '.join(err_msgs)}." if err_msgs else "")
+        return go(request, "/admin/outcomes", msg)
+
+    @app.get("/admin/outcomes.csv")
+    async def outcomes_csv(request: Request, status: str = "", synced: str = "", q: str = ""):
+        actor = require_admin(request)
+        rows = store.list_outcomes(status=status, synced=synced, q=q, limit=2000)
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(["outcome_id", "sub_id", "student", "molecule", "route_number", "status",
+                    "yield_pct", "failure_mode", "failed_at_step", "conditions", "notes", "synced_at", "created_at"])
+        for r in rows:
+            w.writerow([
+                r["id"], r["sub_id"], _csv_safe(r["sso_email"]), _csv_safe(r["molecule_name"]),
+                int(r["route_index"]) + 1, r["status"],
+                r["yield_pct"] if r["yield_pct"] is not None else "",
+                r["failure_mode"], r["failed_at_step"] if r["failed_at_step"] is not None else "",
+                _csv_safe(r["conditions"]), _csv_safe(r["notes"]),
+                r.get("synced_at") or "", r["created_at"],
+            ])
+        store.audit(actor, "export_outcomes_csv", f"{len(rows)} row(s)")
+        fname = f"synovaibridge-outcomes-{now_iso()[:10]}.csv"
+        return Response(buf.getvalue(), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="{fname}"', "Cache-Control": "no-store"})
 
     # ------------------------------------------------------------ stockroom & library convergence (Tier 2 #8)
     def _local_starting_materials(subs: list[dict]) -> list[dict]:

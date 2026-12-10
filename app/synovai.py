@@ -42,6 +42,26 @@ SCORING_PROFILES = (
 )
 SCORING_PROFILE_IDS = {p[0] for p in SCORING_PROFILES}
 
+OUTCOME_STATUSES = (
+    ("RAN_SUCCESS", "Worked (isolated product)"),
+    ("RAN_PARTIAL", "Partial / low yield"),
+    ("FAILED", "Failed / did not work"),
+    ("NOT_ATTEMPTED", "Not attempted"),
+)
+OUTCOME_STATUS_LABELS = dict(OUTCOME_STATUSES)
+
+FAILURE_MODES = (
+    ("NONE", "None"),
+    ("NO_REACTION", "No reaction"),
+    ("LOW_YIELD", "Low yield"),
+    ("PURIFICATION_FAILED", "Purification failed"),
+    ("SIDE_REACTION", "Side reaction / decomposition"),
+    ("OTHER", "Other"),
+)
+FAILURE_MODE_LABELS = dict(FAILURE_MODES)
+
+DEFAULT_WEBHOOK_EVENTS = ["task.completed", "task.failed", "outcome.logged"]
+
 
 class SynovAIError(Exception):
     def __init__(self, code: str, message: str, http_status: int = 0,
@@ -239,7 +259,7 @@ class SynovAIClient:
                 raise SynovAIError(code or "rate_limit_exceeded",
                                    body.get("error") or "SynovAI is busy. Please try again shortly.",
                                    resp.status, retry_after=ra, body=body)
-            if resp.status >= 400 or (code and body.get("status") not in ("success", "accepted", "ok")):
+            if resp.status >= 400 or (code and body.get("status") not in ("success", "accepted", "ok", "pending_approval")):
                 err_code = str(code or f"http_{resp.status}")
                 self._record(source=source, method=method, path=clean_path, actor=actor,
                              status_code=resp.status, ok=False, duration_ms=ms, detail=err_code)
@@ -333,6 +353,60 @@ class SynovAIClient:
                                 json={"job_ids": clean_ids, "min_molecule_fraction": frac},
                                 max_wait=max_wait, retries=0, source=source, actor=actor)
 
+    async def submit_outcomes(self, outcomes: list[dict], *, max_wait: float = 20.0,
+                              source: str = "tier3_outcomes", actor: str = "") -> dict:
+        return await self._call("POST", "/outcomes", json={"outcomes": outcomes[:500]},
+                                max_wait=max_wait, retries=0, source=source, actor=actor)
+
+    async def list_projects(self, *, max_wait: float = 15.0,
+                            source: str = "tier3_projects", actor: str = "") -> dict:
+        return await self._call("GET", "/projects", max_wait=max_wait, retries=0, source=source, actor=actor)
+
+    async def list_project_stages(self, project_id: str, *, max_wait: float = 15.0,
+                                  source: str = "tier3_stages", actor: str = "") -> dict:
+        return await self._call("GET", f"/projects/{project_id}/stages", max_wait=max_wait, retries=0,
+                                source=source, actor=actor)
+
+    async def create_project_stage(self, project_id: str, name: str, *, requires_approval: bool = False,
+                                   color: Optional[str] = None, max_wait: float = 15.0,
+                                   source: str = "tier3_create_stage", actor: str = "") -> dict:
+        payload: dict[str, Any] = {"name": name[:80], "requires_approval": bool(requires_approval)}
+        if color:
+            payload["color"] = color
+        return await self._call("POST", f"/projects/{project_id}/stages", json=payload,
+                                max_wait=max_wait, retries=0, source=source, actor=actor)
+
+    async def update_job(self, job_id: str, *, stage_id: Optional[str] = None,
+                         project_id: Optional[str] = None, folder_id: Optional[str] = None,
+                         clear_stage: bool = False, max_wait: float = 15.0,
+                         source: str = "tier3_patch_job", actor: str = "") -> dict:
+        payload: dict[str, Any] = {}
+        if project_id is not None:
+            payload["project_id"] = project_id
+        if folder_id is not None:
+            payload["folder_id"] = folder_id
+        if clear_stage:
+            payload["stage_id"] = None
+        elif stage_id is not None:
+            payload["stage_id"] = stage_id
+        return await self._call("PATCH", f"/jobs/{job_id}", json=payload,
+                                max_wait=max_wait, retries=0, source=source, actor=actor)
+
+    async def list_webhooks(self, *, max_wait: float = 15.0,
+                            source: str = "tier3_webhooks_list", actor: str = "") -> dict:
+        return await self._call("GET", "/webhooks", max_wait=max_wait, retries=0, source=source, actor=actor)
+
+    async def create_webhook(self, url: str, events: list[str], *, description: str = "SynovAIBridge",
+                             max_wait: float = 15.0, source: str = "tier3_webhooks_create", actor: str = "") -> dict:
+        return await self._call("POST", "/webhooks",
+                                json={"url": url, "events": events, "description": description},
+                                max_wait=max_wait, retries=0, source=source, actor=actor)
+
+    async def delete_webhook(self, webhook_id: str, *, max_wait: float = 15.0,
+                             source: str = "tier3_webhooks_delete", actor: str = "") -> dict:
+        return await self._call("DELETE", f"/webhooks/{webhook_id}", max_wait=max_wait, retries=0,
+                                source=source, actor=actor)
+
     async def aclose(self) -> None:
         if hasattr(self.backend, "aclose"):
             await self.backend.aclose()
@@ -396,6 +470,15 @@ class MockBackend:
     jobs: dict[str, _MockJob] = field(default_factory=dict)
     calls: list[tuple[str, str]] = field(default_factory=list)
     _busy_once: set[str] = field(default_factory=set)
+    mock_outcomes: list[dict] = field(default_factory=list)
+    mock_stages: list[dict] = field(default_factory=lambda: [
+        {"id": "stg_route_sel", "name": "Route selection", "kind": "ROUTE_SELECTION", "color": "#7c3aed", "position": 0, "requires_approval": False},
+        {"id": "stg_safety_rev", "name": "Safety review", "kind": "CUSTOM", "color": "#f59e0b", "position": 1, "requires_approval": True},
+        {"id": "stg_approved_lab", "name": "Approved for bench", "kind": "IN_LAB_QUEUE", "color": "#10b981", "position": 2, "requires_approval": False},
+        {"id": "stg_completed", "name": "Bench completed", "kind": "CUSTOM", "color": "#3b82f6", "position": 3, "requires_approval": False},
+    ])
+    mock_job_stages: dict[str, Optional[str]] = field(default_factory=dict)
+    mock_webhooks: dict[str, dict] = field(default_factory=dict)
 
     @staticmethod
     def group_of(email: str) -> str:
@@ -554,6 +637,93 @@ class MockBackend:
                     "custom": [],
                 },
             })
+
+        if method == "POST" and path == "/outcomes":
+            rows = (json or {}).get("outcomes") or []
+            if not isinstance(rows, list) or not rows:
+                return err(400, "invalid_request", "outcomes must be a non-empty list.")
+            for row in rows:
+                ext = row.get("external_id")
+                if ext:
+                    self.mock_outcomes = [o for o in self.mock_outcomes if o.get("external_id") != ext]
+                self.mock_outcomes.append(dict(row))
+            return ok({"status": "ok", "recorded": len(rows), "skipped": [], "errors": []})
+
+        if method == "GET" and path == "/projects":
+            return ok({
+                "projects": [{"id": "mockgroup", "name": "CH 264 Group 1 (mock)", "role": "owner", "fileable": True}],
+                "next_cursor": None,
+            })
+
+        if method == "GET" and path.startswith("/projects/") and path.endswith("/stages"):
+            pid = path.split("/")[2]
+            return ok({
+                "project": {"id": pid, "name": f"CH 264 Project ({pid})", "role": "owner", "fileable": True},
+                "stages": list(self.mock_stages),
+            })
+
+        if method == "POST" and path.startswith("/projects/") and path.endswith("/stages"):
+            pid = path.split("/")[2]
+            j = json or {}
+            nm = (j.get("name") or "").strip()
+            if not nm:
+                return err(400, "invalid_request", "Stage name is required.")
+            stg = {
+                "id": f"stg_custom_{len(self.mock_stages) + 1}",
+                "name": nm[:80],
+                "kind": "CUSTOM",
+                "color": j.get("color") or "#146082",
+                "position": len(self.mock_stages),
+                "requires_approval": bool(j.get("requires_approval")),
+            }
+            self.mock_stages.append(stg)
+            return ok({"project_id": pid, "stage": stg}, 201)
+
+        if method == "PATCH" and path.startswith("/jobs/"):
+            jid = path.split("/")[2]
+            if jid not in self.jobs and not jid.startswith("mockjob"):
+                return err(404, "job_not_found", "Job not found")
+            j = json or {}
+            sid = j.get("stage_id")
+            if sid is not None:
+                stg = next((s for s in self.mock_stages if s["id"] == sid), None)
+                if stg is None:
+                    return err(404, "stage_not_found", "Stage not found in project.")
+                if stg.get("requires_approval") and j.get("simulate_non_owner"):
+                    return ok({"status": "pending_approval", "decision_id": f"dec_{jid[:8]}",
+                               "decision": {"target_stage_id": sid}}, 202)
+            self.mock_job_stages[jid] = sid
+            return ok({"status": "ok", "data": {"job_id": jid, "project_id": "mockgroup",
+                                                "folder_id": None, "stage_id": sid}})
+
+        if method == "GET" and path == "/webhooks":
+            eps = [{k: v for k, v in ep.items() if k != "secret"} for ep in self.mock_webhooks.values()]
+            return ok({"status": "ok", "data": {"endpoints": eps, "supportedEvents": DEFAULT_WEBHOOK_EVENTS}})
+
+        if method == "POST" and path == "/webhooks":
+            j = json or {}
+            url = (j.get("url") or "").strip()
+            evts = j.get("events") or DEFAULT_WEBHOOK_EVENTS
+            if not url.startswith("http"):
+                return err(400, "invalid_request", "Valid callback URL required.")
+            wid = "wh_mock_" + hashlib.sha1(f"{url}{self.clock()}{len(self.mock_webhooks)}".encode()).hexdigest()[:8]
+            secret = "whsec_mock_" + hashlib.sha1(f"sec{wid}{self.clock()}".encode()).hexdigest()[:24]
+            ep = {
+                "id": wid, "url": url, "events": list(evts),
+                "description": j.get("description") or "SynovAIBridge",
+                "isActive": True,
+                "createdAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.clock())),
+                "secret": secret,
+            }
+            self.mock_webhooks[wid] = ep
+            return ok({"status": "ok", "data": dict(ep)}, 201)
+
+        if method == "DELETE" and path.startswith("/webhooks/"):
+            wid = path.split("/")[2]
+            if wid not in self.mock_webhooks:
+                return err(404, "not_found", "Webhook not found")
+            del self.mock_webhooks[wid]
+            return ok({"status": "ok"})
 
         if method == "POST" and path == "/library-convergence":
             j = json or {}

@@ -193,6 +193,16 @@
               <label class="toggle-pill"><input type="checkbox" name="feat_scored_student" value="1" {% if panel.feat_scored_student == '1' %}checked{% endif %}> Student</label>
             </div>
           </div>
+          <div class="toggle-row">
+            <div class="toggle-desc">
+              <strong>Post-lab bench outcomes</strong> <code>/outcomes</code>
+              <small>Log real lab yields &amp; results ("Did it work at the bench?") and sync to SynovAI's data flywheel. Class ledger on <a href="/admin/outcomes">Lab outcomes</a>.</small>
+            </div>
+            <div class="toggle-audiences">
+              <label class="toggle-pill"><input type="checkbox" name="feat_outcomes_admin" value="1" {% if panel.feat_outcomes_admin == '1' %}checked{% endif %}> Admin</label>
+              <label class="toggle-pill"><input type="checkbox" name="feat_outcomes_student" value="1" {% if panel.feat_outcomes_student == '1' %}checked{% endif %}> Student</label>
+            </div>
+          </div>
         </div>
         <button class="secondary mt-3">Save feature toggles</button>
       </form>
@@ -202,15 +212,15 @@
       <div class="key-box">
         <div class="inline space-between">
           <div>
-            <span class="field-label mb-0">SynovAI read-only key</span>
+            <span class="field-label mb-0">SynovAI instructor API key</span>
             {% if read_key.source == 'env' %}
-              <p class="small mt-1">Server env (<code>SYNOVAI_READ_KEY</code>) · <code>••••{{ read_key.last4 }}</code></p>
+              <p class="small mt-1">Server env (<code>SYNOVAI_INSTRUCTOR_KEY</code> / <code>SYNOVAI_READ_KEY</code>) · <code>••••{{ read_key.last4 }}</code></p>
             {% elif read_key.source == 'panel' %}
               <p class="small mt-1">Saved encrypted · <code>••••{{ read_key.last4 }}</code> <span class="muted">({{ read_key.set_at[:10] }} by {{ read_key.set_by }})</span></p>
             {% elif read_key.unreadable %}
-              <p class="status-closed small mt-1">Saved read-only key can't be unlocked. Paste it again.</p>
+              <p class="status-closed small mt-1">Saved instructor key can't be unlocked. Paste it again.</p>
             {% else %}
-              <p class="muted small mt-1">Optional — create under SynovAI <code>Account → API keys</code> with <strong>Read-only key</strong> ticked (cannot spend money or submit runs).</p>
+              <p class="muted small mt-1">Optional — create at SynovAI <code>Account → API keys</code>. A <strong>read-only</strong> key unlocks Lab Prep, Scoring, Embed &amp; Stockroom; a <strong>full</strong> key also unlocks free Outcomes sync, Pipeline Stages &amp; Signed Webhooks.</p>
             {% endif %}
           </div>
           <div class="inline">

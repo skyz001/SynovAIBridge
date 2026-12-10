@@ -1,0 +1,102 @@
+{# Post-lab bench outcome logger ("Did It Work at the Bench?"). Shared by /status/{id} and /admin/submissions/{id}. #}
+{% set show_outcomes = (panel.feat_outcomes_admin == '1') if t2_view == 'admin' else (panel.feat_outcomes_student == '1') %}
+{% if show_outcomes and sub.status in ('done', 'approved') %}
+<section class="panel" id="outcomes">
+  <div class="panel-head">
+    <h2>Bench outcomes</h2>
+    <span class="mono small muted">{{ outcomes|length }} LOGGED</span>
+  </div>
+  <p class="muted small">Record how this synthesis actually performed at the bench — saved for course review and optionally contributed back to SynovAI's data flywheel (<code>POST /outcomes</code>, free).</p>
+
+  {% if outcomes %}
+  <div class="scroll mt-3 mb-4">
+    <table class="list">
+      <thead>
+        <tr><th>Route</th><th>Result</th><th class="num">Yield</th><th>Failure mode</th><th>Notes</th><th>SynovAI</th>{% if t2_view == 'admin' %}<th></th>{% endif %}</tr>
+      </thead>
+      <tbody>
+      {% for o in outcomes %}
+      <tr>
+        <td class="num nowrap">Route {{ o.route_index + 1 }}</td>
+        <td><span class="pill {{ 'done' if o.status == 'RAN_SUCCESS' else ('queued' if o.status == 'RAN_PARTIAL' else ('failed' if o.status == 'FAILED' else '')) }}">{{ outcome_status_labels.get(o.status, o.status) }}</span></td>
+        <td class="num nowrap">{% if o.yield_pct is not none %}{{ '%.1f'|format(o.yield_pct) }}%{% else %}—{% endif %}</td>
+        <td class="small">{{ failure_mode_labels.get(o.failure_mode, o.failure_mode) }}{% if o.failed_at_step is not none %} (step {{ o.failed_at_step + 1 }}){% endif %}</td>
+        <td class="small">{{ o.notes or '—' }}</td>
+        <td class="nowrap">
+          {% if o.synced_at %}<span class="pill done" title="Synced {{ o.synced_at }}">Synced</span>
+          {% elif o.sync_error %}<span class="pill queued" title="{{ o.sync_error }}">Local only</span>
+          {% else %}<span class="pill">Local</span>{% endif %}
+        </td>
+        {% if t2_view == 'admin' %}
+        <td class="actions-cell">
+          {% if sub.job_id %}
+          <form method="post" action="/admin/outcomes/{{ o.id }}/sync">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="next_url" value="/admin/submissions/{{ sub.id }}#outcomes">
+            <button class="btn-sm">{{ 'Re-sync' if o.synced_at else 'Sync' }}</button>
+          </form>
+          {% endif %}
+        </td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+
+  <details class="mt-2"{% if not outcomes %} open{% endif %}>
+    <summary>Log a bench outcome</summary>
+    <form method="post" action="/submissions/{{ sub.id }}/outcomes" class="mt-3">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="next_url" value="{{ '/admin/submissions/' ~ sub.id if t2_view == 'admin' else '/status/' ~ sub.id }}">
+      <div class="outcome-grid">
+        <div class="field">
+          <label class="field-label" for="oc-route-{{ sub.id }}">Route attempted</label>
+          <select id="oc-route-{{ sub.id }}" class="input-full" name="route_number">
+            {% set rcount = (routes.total if routes and routes.total else 1) %}
+            {% for i in range(1, rcount + 1) %}<option value="{{ i }}">Route {{ i }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label class="field-label" for="oc-status-{{ sub.id }}">Did it work?</label>
+          <select id="oc-status-{{ sub.id }}" class="input-full" name="status">
+            {% for code, lbl in outcome_statuses %}<option value="{{ code }}">{{ lbl }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label class="field-label" for="oc-yield-{{ sub.id }}">Isolated yield % (optional)</label>
+          <input id="oc-yield-{{ sub.id }}" class="input-full mono" type="text" name="yield_pct" placeholder="e.g. 64">
+        </div>
+        <div class="field">
+          <label class="field-label" for="oc-fm-{{ sub.id }}">Failure mode</label>
+          <select id="oc-fm-{{ sub.id }}" class="input-full" name="failure_mode">
+            {% for code, lbl in failure_modes %}<option value="{{ code }}">{{ lbl }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label class="field-label" for="oc-step-{{ sub.id }}">Failed at step # (optional)</label>
+          <input id="oc-step-{{ sub.id }}" class="input-full mono" type="text" name="failed_at_step" placeholder="e.g. 2">
+        </div>
+        <div class="field">
+          <label class="field-label" for="oc-temp-{{ sub.id }}">Temp / time used (optional)</label>
+          <input id="oc-temp-{{ sub.id }}" class="input-full" type="text" name="temperature" placeholder="e.g. reflux 2 h">
+        </div>
+        <div class="field">
+          <label class="field-label" for="oc-reag-{{ sub.id }}">Reagents used (optional)</label>
+          <input id="oc-reag-{{ sub.id }}" class="input-full" type="text" name="reagents" placeholder="e.g. Ac2O, cat. H2SO4">
+        </div>
+        <div class="field">
+          <label class="field-label" for="oc-solv-{{ sub.id }}">Solvent used (optional)</label>
+          <input id="oc-solv-{{ sub.id }}" class="input-full" type="text" name="solvent" placeholder="e.g. ethanol / water">
+        </div>
+      </div>
+      <div class="field">
+        <label class="field-label" for="oc-notes-{{ sub.id }}">Bench notes (workup, NMR/IR confirmation, what changed)</label>
+        <textarea id="oc-notes-{{ sub.id }}" class="compact" name="notes" placeholder="Summarize yield, purity (mp/TLC/IR/NMR), or any adjustments you made at the bench…"></textarea>
+      </div>
+      <button>Save bench outcome</button>
+    </form>
+  </details>
+</section>
+{% endif %}

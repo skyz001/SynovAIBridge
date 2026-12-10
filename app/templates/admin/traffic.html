@@ -4,7 +4,7 @@
 {% block admin_body %}
 <div class="page-head">
   <div>
-    <p class="eyebrow"><span class="eyebrow-num">06</span> API TELEMETRY &amp; CIRCUIT BREAKER</p>
+    <p class="eyebrow"><span class="eyebrow-num">07</span> API TELEMETRY &amp; CIRCUIT BREAKER</p>
     <h1>SynovAI traffic</h1>
   </div>
   <div class="inline">
@@ -61,19 +61,29 @@
     </div>
 
     <div class="section-block">
-      <p class="eyebrow">BACKGROUND POLLER</p>
-      <h2>Automatic polling: {% if t.poller_paused %}<span class="status-closed">PAUSED</span>{% else %}<span class="status-open">RUNNING</span>{% endif %}</h2>
-      <p class="muted small">Pausing automatic polling stops background 30s job checks and 5m approval checks while still allowing students to submit and admins to click <em>Check run status now</em>.</p>
-      <form method="post" action="/admin/poller-pause" class="mt-3">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        {% if t.poller_paused %}
-        <input type="hidden" name="paused" value="0">
-        <button class="secondary">Resume background polling</button>
-        {% else %}
-        <input type="hidden" name="paused" value="1">
-        <button class="secondary">Pause background polling only</button>
-        {% endif %}
-      </form>
+      <p class="eyebrow">BACKGROUND POLLER &amp; RECONCILIATION</p>
+      <h2>Automatic polling: {% if t.poller_paused %}<span class="status-closed">PAUSED (MANUAL ONLY)</span>{% elif t.webhook_mode %}<span class="status-open">RECONCILIATION (5m)</span>{% else %}<span class="status-open">STANDARD (30s)</span>{% endif %}</h2>
+      <p class="muted small">
+        {% if t.webhook_mode %}Webhook-first hybrid mode is active: signed webhooks deliver instant updates while the background poller runs every 5 minutes as a safety net (industry standard).
+        {% else %}Standard mode checks active jobs every 30s and approvals every 5m. Register a signed webhook below to cut polling traffic by ~90%, or pause automatic polling to use manual <em>Sync runs now</em> only.{% endif %}
+      </p>
+      <div class="inline mt-3">
+        <form method="post" action="/admin/poller-pause">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          {% if t.poller_paused %}
+          <input type="hidden" name="paused" value="0">
+          <button class="secondary">Resume background polling</button>
+          {% else %}
+          <input type="hidden" name="paused" value="1">
+          <button class="secondary">Pause polling (manual only)</button>
+          {% endif %}
+        </form>
+        <form method="post" action="/admin/webhooks/mode">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="webhook_mode" value="{{ '0' if t.webhook_mode else '1' }}">
+          <button class="secondary">{{ 'Switch to 30s polling' if t.webhook_mode else 'Use 5m reconciliation' }}</button>
+        </form>
+      </div>
     </div>
 
     <div class="section-block">
@@ -143,6 +153,82 @@
     </section>
   </div>
 </div>
+
+<section class="panel mt-5" id="webhooks">
+  <div class="panel-head">
+    <div>
+      <p class="eyebrow eyebrow-tight">INSTANT PUSH UPDATES (HMAC-SHA256)</p>
+      <h2>Signed SynovAI webhooks</h2>
+    </div>
+    <span class="pill {{ 'done' if t.webhook_secret.saved else '' }}">{{ 'ACTIVE · SECRET SAVED' if t.webhook_secret.saved else 'NOT CONFIGURED' }}</span>
+  </div>
+  <p class="muted small">Receive instant <code>task.completed</code>, <code>task.failed</code>, and <code>outcome.logged</code> push notifications verified via <code>X-SynovAI-Signature</code>. In Publish mode, ask SynovAI to add your domain to <code>ALLOWED_CALLBACK_DOMAINS</code> and use a full instructor API key on <a href="/admin#read-key">Overview</a>.</p>
+
+  <div class="split-7-5 mt-4">
+    <div>
+      <span class="field-label">Callback endpoint</span>
+      <div class="inline">
+        <code class="small">{{ t.webhook_url or callback_url }}</code>
+        <button type="button" class="smbtn" data-copy="{{ t.webhook_url or callback_url }}" onclick="copySmiles(this)">Copy URL</button>
+      </div>
+      {% if t.webhook_endpoint_id %}
+      <p class="mono small muted mt-2">Endpoint ID: <code>{{ t.webhook_endpoint_id }}</code> · Secret ending <code>••••{{ t.webhook_secret.last4 }}</code></p>
+      {% elif t.webhook_secret.saved %}
+      <p class="mono small muted mt-2">Manual signing secret saved · ending <code>••••{{ t.webhook_secret.last4 }}</code></p>
+      {% endif %}
+
+      <div class="inline mt-3">
+        {% if not t.webhook_endpoint_id %}
+        <form method="post" action="/admin/webhooks/register">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="url" value="{{ callback_url }}">
+          <button>Register webhook with SynovAI</button>
+        </form>
+        {% endif %}
+        {% if t.webhook_secret.saved %}
+        <form method="post" action="/admin/webhooks/test">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="secondary">Send signed test event</button>
+        </form>
+        <form method="post" action="/admin/webhooks/delete">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="danger">Remove webhook</button>
+        </form>
+        {% endif %}
+      </div>
+
+      <details class="mt-3">
+        <summary>Or paste an existing signing secret</summary>
+        <form method="post" action="/admin/webhooks/secret" autocomplete="off" class="inline mt-2">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input class="input-md mono" type="password" name="secret" autocomplete="new-password" minlength="12" maxlength="512" placeholder="whsec_..." required>
+          <button class="secondary">Save secret</button>
+        </form>
+      </details>
+    </div>
+
+    <div>
+      <span class="field-label">Recent webhook deliveries ({{ t.webhook_deliveries|length }})</span>
+      <div class="scroll">
+        <table class="list">
+          <thead><tr><th>When (UTC)</th><th>Event</th><th>Signature</th><th>Result</th></tr></thead>
+          <tbody>
+          {% for w in t.webhook_deliveries[:8] %}
+          <tr>
+            <td class="mono small muted nowrap">{{ w.at[11:19] }}</td>
+            <td class="mono small">{{ w.event }}</td>
+            <td><span class="pill {{ 'done' if w.verified else 'failed' }}">{{ 'OK' if w.verified else 'BAD SIG' }}</span></td>
+            <td class="small muted" title="{{ w.detail }}"><code>{{ w.handled }}</code></td>
+          </tr>
+          {% else %}
+          <tr><td colspan="4" class="muted small">No webhook deliveries received yet.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
 
 <section class="panel panel-flush mt-5">
   <div class="panel-bar">

@@ -2313,6 +2313,12 @@ table.rtable th {
   }
 }
 
+.outcome-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: var(--space-3);
+}
+
 .mt-6 {
   margin-top: var(--space-6);
 }

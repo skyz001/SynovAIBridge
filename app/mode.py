@@ -32,6 +32,7 @@ MODES = ("mock", "live")
 MODE_LABELS = {"mock": "Test mode", "live": "Publish mode"}
 KEY_SECRET = "synovai_class_key"
 READ_KEY_SECRET = "synovai_read_key"
+WEBHOOK_SECRET = "synovai_webhook_secret"
 
 
 class Bridge:
@@ -131,6 +132,33 @@ class Bridge:
 
     def clear_read_key(self) -> None:
         self.store.delete_secret(READ_KEY_SECRET)
+
+    # ------------------------------------------------------------ webhook signing secret
+    def webhook_secret_info(self) -> dict:
+        stored = self.store.get_secret(WEBHOOK_SECRET)
+        info = {"saved": False, "last4": "", "set_at": "", "set_by": "", "unreadable": False}
+        if stored:
+            info.update(set_at=stored["set_at"], set_by=stored["set_by"])
+            plain = self.box.decrypt(stored["value"]) if self.box else None
+            if plain is None:
+                info["unreadable"] = True
+            else:
+                info.update(saved=True, last4=plain[-4:])
+        return info
+
+    def webhook_secret(self) -> str:
+        stored = self.store.get_secret(WEBHOOK_SECRET)
+        if stored and self.box:
+            return self.box.decrypt(stored["value"]) or ""
+        return ""
+
+    def save_webhook_secret(self, secret: str, actor: str) -> None:
+        if not self.box:
+            raise RuntimeError("Set SESSION_SECRET (or KEY_ENCRYPTION_KEY) before storing a webhook secret.")
+        self.store.set_secret(WEBHOOK_SECRET, self.box.encrypt(secret), actor)
+
+    def clear_webhook_secret(self) -> None:
+        self.store.delete_secret(WEBHOOK_SECRET)
 
     # ------------------------------------------------------------ mode
     @property

@@ -1,0 +1,94 @@
+{% extends "admin/_base.html" %}
+{% set page = 'outcomes' %}
+{% block title %}Lab outcomes · SynovAIBridge{% endblock %}
+{% block admin_body %}
+<div class="page-head">
+  <div>
+    <p class="eyebrow"><span class="eyebrow-num">05</span> BENCH RESULTS &amp; DATA FLYWHEEL</p>
+    <h1>Lab outcomes</h1>
+  </div>
+  <div class="inline">
+    {% if stats.unsynced %}
+    <form method="post" action="/admin/outcomes/sync-all">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button>Sync unsynced to SynovAI ({{ stats.unsynced }})</button>
+    </form>
+    {% endif %}
+    <a class="btn secondary" href="/admin/outcomes.csv{% if f.status or f.synced or f.q %}?status={{ f.status | urlencode }}&synced={{ f.synced | urlencode }}&q={{ f.q | urlencode }}{% endif %}">Download CSV</a>
+  </div>
+</div>
+
+<div class="telemetry-strip" aria-label="Bench outcome metrics">
+  <a class="telemetry-cell" href="/admin/outcomes"><span class="telemetry-label">Total logged</span><span class="telemetry-value">{{ stats.total }}</span></a>
+  <a class="telemetry-cell" href="/admin/outcomes?status=RAN_SUCCESS"><span class="telemetry-label">Worked</span><span class="telemetry-value">{{ stats.success }}</span></a>
+  <a class="telemetry-cell" href="/admin/outcomes?status=RAN_PARTIAL"><span class="telemetry-label">Partial</span><span class="telemetry-value">{{ stats.partial }}</span></a>
+  <a class="telemetry-cell{% if stats.failed %} has-alert{% endif %}" href="/admin/outcomes?status=FAILED"><span class="telemetry-label">Failed</span><span class="telemetry-value">{{ stats.failed }}</span></a>
+  <a class="telemetry-cell" href="/admin/outcomes?synced=1"><span class="telemetry-label">Synced to SynovAI</span><span class="telemetry-value">{{ stats.synced }}</span></a>
+</div>
+
+<section class="panel filter-panel">
+  <form method="get" action="/admin/outcomes" class="filter-toolbar">
+    <div class="filter-search">
+      <input type="search" name="q" value="{{ f.q }}" placeholder="Search student, molecule, notes, #id…" aria-label="Search lab outcomes">
+      <button type="submit">Search</button>
+    </div>
+    <select name="status" onchange="this.form.submit()" aria-label="Outcome status">
+      <option value="">All outcomes</option>
+      {% for code, lbl in outcome_statuses %}<option value="{{ code }}" {% if f.status == code %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
+    </select>
+    <select name="synced" onchange="this.form.submit()" aria-label="SynovAI sync state">
+      <option value="">All sync states</option>
+      <option value="1" {% if f.synced == '1' %}selected{% endif %}>Synced to SynovAI</option>
+      <option value="0" {% if f.synced == '0' %}selected{% endif %}>Local only (unsynced)</option>
+    </select>
+    {% if f.status or f.synced or f.q %}<a class="btn secondary" href="/admin/outcomes">Clear</a>{% endif %}
+  </form>
+</section>
+
+<section class="panel panel-flush">
+  <div class="panel-bar">
+    <span class="mono small"><strong>{{ rows|length }}</strong> BENCH OUTCOME{{ '' if rows|length == 1 else 'S' }}</span>
+    <span class="muted small">Students log results on their status page; syncing sends <code>POST /outcomes</code> (free, de-duplicated by outcome ID).</span>
+  </div>
+  <div class="scroll">
+    <table class="list">
+      <thead>
+        <tr><th>Sub #</th><th>Student</th><th>Molecule</th><th>Route</th><th>Result</th><th class="num">Yield</th><th>Failure / Notes</th><th>SynovAI</th><th class="actions-head">Action</th></tr>
+      </thead>
+      <tbody>
+      {% for r in rows %}
+      <tr>
+        <td class="num nowrap"><a href="/admin/submissions/{{ r.sub_id }}#outcomes">#{{ r.sub_id }}</a></td>
+        <td><a href="/admin/submissions?student={{ r.sso_email | urlencode }}">{{ r.sso_email }}</a></td>
+        <td><a href="/admin/submissions/{{ r.sub_id }}">{{ r.molecule_name }}</a></td>
+        <td class="num nowrap">Route {{ r.route_index + 1 }}</td>
+        <td><span class="pill {{ 'done' if r.status == 'RAN_SUCCESS' else ('queued' if r.status == 'RAN_PARTIAL' else ('failed' if r.status == 'FAILED' else '')) }}">{{ outcome_status_labels.get(r.status, r.status) }}</span></td>
+        <td class="num nowrap">{% if r.yield_pct is not none %}{{ '%.1f'|format(r.yield_pct) }}%{% else %}—{% endif %}</td>
+        <td class="small">
+          {% if r.failure_mode and r.failure_mode != 'NONE' %}<strong>{{ failure_mode_labels.get(r.failure_mode, r.failure_mode) }}</strong>{% if r.failed_at_step is not none %} (step {{ r.failed_at_step + 1 }}){% endif %}{% if r.notes %}: {% endif %}{% endif %}
+          {{ r.notes or ('—' if not r.failure_mode or r.failure_mode == 'NONE' else '') }}
+          {% if r.cond_obj %}<div class="mono small muted mt-1">{% for k, v in r.cond_obj.items() %}{{ k }}: {{ v }}{% if not loop.last %} · {% endif %}{% endfor %}</div>{% endif %}
+        </td>
+        <td class="nowrap">
+          {% if r.synced_at %}<span class="pill done" title="Synced {{ r.synced_at }}">Synced</span>
+          {% elif r.sync_error %}<span class="pill failed" title="{{ r.sync_error }}">Sync error</span>
+          {% else %}<span class="pill">Local</span>{% endif %}
+        </td>
+        <td class="actions-cell">
+          {% if r.job_id %}
+          <form method="post" action="/admin/outcomes/{{ r.id }}/sync">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="next_url" value="/admin/outcomes">
+            <button class="btn-sm">{{ 'Re-sync' if r.synced_at else 'Sync' }}</button>
+          </form>
+          {% else %}<span class="muted small">No job</span>{% endif %}
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="9" class="muted">No bench outcomes logged yet. Students and instructors can record results on any completed submission.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}

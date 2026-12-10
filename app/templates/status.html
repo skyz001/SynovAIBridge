@@ -26,6 +26,7 @@
 {% if mode == 'live' and (sub.run_mode or 'mock') == 'mock' %}
 <div class="msg warn">This was a simulated run from test mode. It didn't reach SynovAI and didn't use a run.</div>
 {% endif %}
+{% if msg %}<div class="msg ok">{{ msg }}</div>{% endif %}
 {% if sub.error_text %}<div class="msg bad">{{ sub.error_text }}</div>{% endif %}
 {% if exec_meta and exec_meta.desalted %}
 <div class="msg warn">
@@ -66,6 +67,7 @@
   <div>
     {% include "_routes.html" %}
     {% set t2_view = 'student' %}{% include "_tier2.html" %}
+    {% set t2_view = 'student' %}{% include "_outcomes.html" %}
     {% if not (routes and routes.routes) %}
     <section class="panel">
       <div class="panel-head">

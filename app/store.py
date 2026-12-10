@@ -102,6 +102,34 @@ CREATE TABLE IF NOT EXISTS synovai_requests (
     detail      TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS ix_synreq_ts ON synovai_requests(ts);
+-- Post-lab bench outcomes logged by students/instructors and optionally synced to SynovAI POST /outcomes.
+CREATE TABLE IF NOT EXISTS lab_outcomes (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    sub_id         INTEGER NOT NULL,
+    sso_email      TEXT NOT NULL,
+    route_index    INTEGER NOT NULL DEFAULT 0,
+    status         TEXT NOT NULL,
+    yield_pct      REAL,
+    failure_mode   TEXT NOT NULL DEFAULT 'NONE',
+    failed_at_step INTEGER,
+    conditions     TEXT NOT NULL DEFAULT '{}',
+    notes          TEXT NOT NULL DEFAULT '',
+    synced_at      TEXT,
+    sync_error     TEXT NOT NULL DEFAULT '',
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_outcomes_sub ON lab_outcomes(sub_id);
+-- Incoming SynovAI webhook deliveries (verified & rejected).
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    at       TEXT NOT NULL,
+    event    TEXT NOT NULL,
+    job_id   TEXT NOT NULL DEFAULT '',
+    verified INTEGER NOT NULL DEFAULT 0,
+    handled  TEXT NOT NULL DEFAULT '',
+    detail   TEXT NOT NULL DEFAULT ''
+);
 """
 
 # Columns added after the first release. Added on start-up if an older database lacks them.
@@ -114,6 +142,7 @@ MIGRATIONS = {
     "run_tool": "TEXT",           # super_sample | predict_route: SynovAI tool when pasted (NULL = predict_route)
     "lengths": "TEXT",            # comma-separated route lengths swept by super_sample
     "execute_meta": "TEXT",       # JSON metadata from POST /execute (desalted, grid_size, sweeping, schema_version)
+    "pipeline_stage": "TEXT",     # JSON pipeline stage / pending approval decision from SynovAI PATCH /jobs/{id}
 }
 
 DEFAULT_SETTINGS = {
@@ -136,6 +165,11 @@ DEFAULT_SETTINGS = {
     "feat_lab_prep_student": "1", # "1" = show lab prep & PubChem GHS on student status page
     "feat_scored_admin": "1",     # "1" = show scoring lens on instructor detail page
     "feat_scored_student": "1",   # "1" = show scoring lens on student status page
+    "feat_outcomes_admin": "1",   # "1" = show bench outcome logger on instructor detail page
+    "feat_outcomes_student": "1", # "1" = show bench outcome logger on student status page
+    "webhook_mode": "0",          # "1" = webhook-first mode (background job polling backs off to 5m reconciliation)
+    "webhook_endpoint_id": "",    # registered SynovAI webhook id (if created via panel)
+    "webhook_url": "",            # registered callback URL
 }
 
 # Filter shortcuts in the control panel.
@@ -508,3 +542,98 @@ class Store:
     def linked_job_ids(self) -> set[str]:
         rows = self._exec("SELECT job_id FROM submissions WHERE job_id IS NOT NULL AND job_id != ''").fetchall()
         return {r["job_id"] for r in rows}
+
+    def get_by_job_id(self, job_id: str) -> Optional[dict]:
+        row = self._exec("SELECT * FROM submissions WHERE job_id=?", (job_id,)).fetchone()
+        return dict(row) if row else None
+
+    # ------------------------------------------------------------ post-lab bench outcomes
+    def create_outcome(self, *, sub_id: int, sso_email: str, route_index: int, status: str,
+                       yield_pct: Optional[float] = None, failure_mode: str = "NONE",
+                       failed_at_step: Optional[int] = None, conditions: str = "{}",
+                       notes: str = "") -> int:
+        ts = now_iso()
+        cur = self._exec(
+            "INSERT INTO lab_outcomes (sub_id, sso_email, route_index, status, yield_pct, failure_mode, "
+            "failed_at_step, conditions, notes, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (sub_id, sso_email.strip().lower(), int(route_index), status, yield_pct,
+             failure_mode or "NONE", failed_at_step, conditions or "{}", notes or "", ts, ts),
+        )
+        return int(cur.lastrowid)
+
+    def get_outcome(self, outcome_id: int) -> Optional[dict]:
+        row = self._exec(
+            "SELECT o.*, s.molecule_name, s.job_id, s.run_mode, s.smiles, s.canonical_smiles, "
+            "s.synovai_group, s.bridge_group, s.block_group "
+            "FROM lab_outcomes o JOIN submissions s ON s.id = o.sub_id WHERE o.id=?",
+            (outcome_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def list_outcomes(self, *, sub_id: Optional[int] = None, status: str = "",
+                      synced: str = "", q: str = "", limit: int = 300) -> list[dict]:
+        where, args = [], []
+        if sub_id is not None:
+            where.append("o.sub_id=?")
+            args.append(int(sub_id))
+        if status:
+            where.append("o.status=?")
+            args.append(status)
+        if synced == "1":
+            where.append("o.synced_at IS NOT NULL")
+        elif synced == "0":
+            where.append("o.synced_at IS NULL")
+        if q:
+            like = f"%{q.lower()}%"
+            where.append("(LOWER(o.sso_email) LIKE ? OR LOWER(s.molecule_name) LIKE ? OR LOWER(o.notes) LIKE ? OR CAST(o.sub_id AS TEXT)=?)")
+            args += [like, like, like, q.strip().lstrip("#")]
+        sql = (
+            "SELECT o.*, s.molecule_name, s.job_id, s.run_mode, s.synovai_group, s.bridge_group, s.block_group "
+            "FROM lab_outcomes o JOIN submissions s ON s.id = o.sub_id"
+        )
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY o.id DESC LIMIT ?"
+        return [dict(r) for r in self._exec(sql, (*args, limit)).fetchall()]
+
+    def mark_outcome_synced(self, outcome_id: int, *, error: str = "") -> None:
+        if error:
+            self._exec("UPDATE lab_outcomes SET sync_error=?, updated_at=? WHERE id=?",
+                       (error[:300], now_iso(), outcome_id))
+        else:
+            ts = now_iso()
+            self._exec("UPDATE lab_outcomes SET synced_at=?, sync_error='', updated_at=? WHERE id=?",
+                       (ts, ts, outcome_id))
+
+    def outcome_stats(self) -> dict[str, int]:
+        rows = self._exec(
+            "SELECT status, COUNT(*) AS n, SUM(CASE WHEN synced_at IS NOT NULL THEN 1 ELSE 0 END) AS s "
+            "FROM lab_outcomes GROUP BY status"
+        ).fetchall()
+        counts = {r["status"]: r["n"] for r in rows}
+        synced = sum((r["s"] or 0) for r in rows)
+        total = sum(counts.values())
+        return {
+            "total": total,
+            "success": counts.get("RAN_SUCCESS", 0),
+            "partial": counts.get("RAN_PARTIAL", 0),
+            "failed": counts.get("FAILED", 0),
+            "not_attempted": counts.get("NOT_ATTEMPTED", 0),
+            "synced": synced,
+            "unsynced": max(0, total - synced),
+        }
+
+    # ------------------------------------------------------------ incoming webhook deliveries
+    def log_webhook_delivery(self, *, event: str, job_id: str = "", verified: bool = False,
+                             handled: str = "", detail: str = "") -> None:
+        self._exec(
+            "INSERT INTO webhook_deliveries (at, event, job_id, verified, handled, detail) VALUES (?, ?, ?, ?, ?, ?)",
+            (now_iso(), (event or "")[:60], (job_id or "")[:80], 1 if verified else 0,
+             (handled or "")[:40], (detail or "")[:300]),
+        )
+        self._exec("DELETE FROM webhook_deliveries WHERE id <= (SELECT MAX(id) - 500 FROM webhook_deliveries)")
+
+    def recent_webhook_deliveries(self, limit: int = 50) -> list[dict]:
+        rows = self._exec("SELECT * FROM webhook_deliveries ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(r) for r in rows]

@@ -85,8 +85,11 @@ async def poll_once(store: Store, bridge, job_every: float, approval_every: floa
             status.last_calls = 0
         return 0
     live_blocked = bool(bridge.live_pause_reason()) if hasattr(bridge, "live_pause_reason") else False
+    # Hybrid webhook reconciliation: when signed webhooks are active, back off automatic job polling
+    # to a 5-minute reconciliation net (manual Sync runs now passes job_every=0 and runs immediately).
+    effective_job_every = max(job_every, 300.0) if (job_every > 0 and store.setting("webhook_mode") == "1") else job_every
     now = time.time()
-    for sub in store.due_job_polls(now - job_every):
+    for sub in store.due_job_polls(now - effective_job_every):
         mode = _mode(sub)
         if mode == "live" and live_blocked:
             continue

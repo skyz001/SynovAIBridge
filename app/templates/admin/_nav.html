@@ -8,9 +8,10 @@
     <a href="/admin/submissions" title="Submissions" class="{% if page == 'subs' %}on{% endif %}"><span class="rail-idx">02</span><span class="rail-label">Submissions</span></a>
     <a href="/admin/students" title="Students" class="{% if page == 'students' %}on{% endif %}"><span class="rail-idx">03</span><span class="rail-label">Students</span></a>
     <a href="/admin/transcripts" title="Transcripts" class="{% if page == 'transcripts' %}on{% endif %}"><span class="rail-idx">04</span><span class="rail-label">Transcripts</span></a>
-    <a href="/admin/stockroom" title="Stockroom" class="{% if page == 'stockroom' %}on{% endif %}"><span class="rail-idx">05</span><span class="rail-label">Stockroom</span></a>
-    <a href="/admin/traffic" title="SynovAI traffic" class="{% if page == 'traffic' %}on{% endif %}"><span class="rail-idx">06</span><span class="rail-label">SynovAI traffic</span></a>
-    <a href="/admin/audit" title="Activity log" class="{% if page == 'audit' %}on{% endif %}"><span class="rail-idx">07</span><span class="rail-label">Activity log</span></a>
+    <a href="/admin/outcomes" title="Lab outcomes" class="{% if page == 'outcomes' %}on{% endif %}"><span class="rail-idx">05</span><span class="rail-label">Lab outcomes</span></a>
+    <a href="/admin/stockroom" title="Stockroom" class="{% if page == 'stockroom' %}on{% endif %}"><span class="rail-idx">06</span><span class="rail-label">Stockroom</span></a>
+    <a href="/admin/traffic" title="SynovAI traffic" class="{% if page == 'traffic' %}on{% endif %}"><span class="rail-idx">07</span><span class="rail-label">SynovAI traffic</span></a>
+    <a href="/admin/audit" title="Activity log" class="{% if page == 'audit' %}on{% endif %}"><span class="rail-idx">08</span><span class="rail-label">Activity log</span></a>
   </nav>
   <div class="rail-dot-bar" aria-hidden="true" title="Mode: {{ 'Publish' if mode == 'live' else 'Test' }} · SynovAI: {{ 'Paused' if panel.synovai_paused == '1' else 'Active' }}">
     <span class="rail-dot {{ 'bad' if panel.synovai_paused == '1' else 'ok' }}"></span>
