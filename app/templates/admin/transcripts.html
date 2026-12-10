@@ -51,10 +51,11 @@
           {% endif %}
           <label class="check-row"><input type="checkbox" name="flagged" value="1" {% if f.flagged == '1' %}checked{% endif %} onchange="this.form.submit()"> Flagged only</label>
           <label class="check-row"><input type="checkbox" name="hide_test" value="1" {% if f.hide_test == '1' %}checked{% endif %} onchange="this.form.submit()"> Hide test runs</label>
+          {% if active_menu %}
           <div class="filter-popover-foot">
-            <span>Applies immediately</span>
-            {% if active_menu %}<a href="/admin/transcripts{% if f.q %}?q={{ f.q | urlencode }}{% if f.anon == '1' %}&anon=1{% endif %}{% elif f.anon == '1' %}?anon=1{% endif %}">Reset</a>{% endif %}
+            <a href="/admin/transcripts{% if f.q %}?q={{ f.q | urlencode }}{% if f.anon == '1' %}&anon=1{% endif %}{% elif f.anon == '1' %}?anon=1{% endif %}">Reset filters</a>
           </div>
+          {% endif %}
         </div>
       </details>
 
