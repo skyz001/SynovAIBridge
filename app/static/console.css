@@ -2247,6 +2247,32 @@ table.rtable th {
   height: auto;
 }
 
+.key-box {
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-recessed);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-xs);
+}
+
+.mb-0 {
+  margin-bottom: 0;
+}
+
+.mt-6 {
+  margin-top: var(--space-6);
+}
+
+.btn-sm.danger-sm {
+  color: var(--status-bad);
+  border-color: var(--status-bad-border);
+}
+
+.btn-sm.danger-sm:hover {
+  background: var(--status-bad-bg);
+  border-color: var(--status-bad);
+  color: var(--status-bad);
+}
+
 /* ---------------------------------------------------------------------------
    Transcript view
    --------------------------------------------------------------------------- */

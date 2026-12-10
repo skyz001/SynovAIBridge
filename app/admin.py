@@ -316,22 +316,22 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
 
     # ------------------------------------------------------------ read-only key & Tier 2 toggles
     @app.post("/admin/synovai-read-key")
-    async def save_read_key(request: Request, csrf: str = Form(""), key: str = Form("")):
+    async def save_read_key(request: Request, csrf: str = Form(""), read_key: str = Form(""), key: str = Form("")):
         actor = admin_post(request, csrf)
-        key = key.strip()
-        if key.lower().startswith("bearer "):
-            key = key[7:].strip()
+        raw_key = (read_key or key).strip()
+        if raw_key.lower().startswith("bearer "):
+            raw_key = raw_key[7:].strip()
         if settings.synovai_read_key:
-            return go(request, "/admin", "The read-only key is set in the server's environment (SYNOVAI_READ_KEY), "
-                                         "which always wins. Change or remove it there to manage it in the panel.")
-        if not KEY_RE.match(key):
-            return go(request, "/admin", "That doesn't look like a SynovAI API key (one piece of text, no spaces).")
+            return go(request, "/admin#read-key", "The read-only key is set in the server's environment (SYNOVAI_READ_KEY), "
+                                                  "which always wins. Change or remove it there to manage it in the panel.")
+        if not KEY_RE.match(raw_key):
+            return go(request, "/admin#read-key", "That doesn't look like a SynovAI API key (one piece of text, no spaces).")
         if not bridge.box:
-            return go(request, "/admin", "The server needs SESSION_SECRET (or KEY_ENCRYPTION_KEY) set before storing a key.")
+            return go(request, "/admin#read-key", "The server needs SESSION_SECRET (or KEY_ENCRYPTION_KEY) set before storing a key.")
         replaced = bool(store.get_secret("synovai_read_key"))
-        bridge.save_read_key(key, actor)
-        store.audit(actor, "replace_read_key" if replaced else "save_read_key", f"SynovAI read-only key ending {key[-4:]}")
-        return go(request, "/admin", f"Read-only key saved (ends in {key[-4:]}). Click Check read-only key to verify.")
+        bridge.save_read_key(raw_key, actor)
+        store.audit(actor, "replace_read_key" if replaced else "save_read_key", f"SynovAI read-only key ending {raw_key[-4:]}")
+        return go(request, "/admin#read-key", f"Read-only key saved (ends in {raw_key[-4:]}). Click Check key to verify.")
 
     @app.post("/admin/synovai-read-key/clear")
     async def clear_read_key(request: Request, csrf: str = Form("")):

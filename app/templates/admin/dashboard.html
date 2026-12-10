@@ -10,6 +10,7 @@
   <div class="inline">
     <span class="pill {{ 'done' if mode == 'live' else 'queued' }}">{{ mode_label }}</span>
     <span class="pill">{{ tool_labels.get(panel.run_tool, panel.run_tool) }}</span>
+    <span class="pill {{ 'done' if panel.submissions_open == '1' else 'failed' }}">Intake: {{ 'Open' if panel.submissions_open == '1' else 'Paused' }}</span>
   </div>
 </div>
 
@@ -23,7 +24,7 @@
 
 {% if live_blocked %}
 <div class="msg bad"><strong>Publish mode is chosen, but there's no usable SynovAI key, so the bridge is running in test mode.</strong>
-{% if key.unreadable %}The saved key can't be unlocked because the server's {{ key.kek_source or 'SESSION_SECRET' }} changed. Paste the key again below.{% else %}Save the key below.{% endif %}</div>
+{% if key.unreadable %}The saved key can't be unlocked because the server's {{ key.kek_source or 'SESSION_SECRET' }} changed. Paste the key again below.{% else %}Save the class key below.{% endif %}</div>
 {% endif %}
 
 <div class="telemetry-strip" aria-label="Submission metrics">
@@ -34,29 +35,102 @@
   <a class="telemetry-cell{% if tiles.attention %} has-alert{% endif %}" href="#attention"><span class="telemetry-label">Needs attention</span><span class="telemetry-value">{{ tiles.attention }}</span></a>
 </div>
 
-<div class="split-7-5">
+{# Row 1: Live Operations — Queue & Triage right at the top #}
+<div class="split-2">
+  <section class="panel panel-flush">
+    <div class="panel-bar">
+      <div>
+        <p class="eyebrow eyebrow-tight">LIVE QUEUE</p>
+        <h2>In progress ({{ active|length }})</h2>
+      </div>
+      <div class="inline">
+        <form method="post" action="/admin/poll-now">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn-sm" title="Poll SynovAI immediately for updates on running student jobs and approvals">Sync runs now</button>
+        </form>
+        <a class="btn-sm" href="/admin/submissions?status=active">View all</a>
+      </div>
+    </div>
+    {% with rows=active, empty='No runs in progress.' %}{% include "admin/_table.html" %}{% endwith %}
+  </section>
+
+  <section class="panel panel-flush" id="attention">
+    <div class="panel-bar">
+      <div>
+        <p class="eyebrow eyebrow-tight">TRIAGE</p>
+        <h2>Needs attention ({{ attention|length }})</h2>
+      </div>
+      <span class="mono small muted">FAILED · UNCLEAR · FLAGGED</span>
+    </div>
+    {% with rows=attention, empty='Nothing needs attention.' %}{% include "admin/_table.html" %}{% endwith %}
+  </section>
+</div>
+
+{# Row 2: Paired SynovAI Configuration — Execution+Class Key | Optional Tools+Read-Only Key #}
+<div class="split-7-5 mt-6">
   <section class="panel" id="mode">
     <div class="section-block">
-      <p class="eyebrow">EXECUTION ENVIRONMENT</p>
-      <h2>Mode: {{ mode_label }}</h2>
-      <form method="post" action="/admin/mode">
+      <div class="inline space-between">
+        <div>
+          <p class="eyebrow eyebrow-tight">SYNOVAI CONNECTION</p>
+          <h2>Mode &amp; class key</h2>
+        </div>
+        {% if mode_changed_at %}<span class="mono small muted">Changed {{ mode_changed_at[:16] | replace('T',' ') }} UTC</span>{% endif %}
+      </div>
+
+      <form method="post" action="/admin/mode" class="mt-3">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <div class="modes">
           <label class="{{ 'on' if mode == 'mock' }}"><input type="radio" name="mode" value="mock" {% if mode == 'mock' %}checked{% endif %}> <strong>Test mode</strong>
-            <small>Simulated runs in memory. Nothing reaches SynovAI; test controls enabled.</small></label>
+            <small>Simulated runs in memory. Nothing reaches SynovAI.</small></label>
           <label class="{{ 'on' if mode == 'live' }}"><input type="radio" name="mode" value="live" {% if mode == 'live' %}checked{% endif %} {% if not key.source %}disabled{% endif %}> <strong>Publish mode</strong>
-            <small>{% if key.source %}Dispatches real SynovAI jobs against student allocations.{% else %}Save the SynovAI class key on the right first.{% endif %}</small></label>
+            <small>{% if key.source %}Dispatches real SynovAI jobs against student allocations.{% else %}Save the SynovAI class key below first.{% endif %}</small></label>
         </div>
         {% if mode == 'mock' and key.source %}
         <p><label class="check-row"><input type="checkbox" name="confirm" value="1"> I understand that in publish mode every submission is a real SynovAI run.</label></p>
         {% endif %}
-        <div class="inline">
-          <button>Switch mode</button>
-          {% if mode_changed_at %}<span class="mono small muted">Changed {{ mode_changed_at[:16] | replace('T',' ') }} UTC</span>{% endif %}
-        </div>
+        <button>Switch mode</button>
       </form>
-      <p class="muted small mt-3">Sign-in: {% if settings.sso_mode == 'oidc' %}Huntington SSO.{% elif settings.sso_mode == 'codes' %}<strong>student access codes</strong> ({{ access_code_count }} on roster · <a href="/admin/students">manage students &amp; codes</a>).{% else %}<strong>test sign-in</strong>. Switch to <code>SSO_MODE=codes</code> or Huntington SSO before full class rollout; until then, publish mode restricts sign-in to admins and invited emails.{% endif %}</p>
-      {% if other_active %}<p class="muted small">{{ other_active }} {{ 'simulated' if mode == 'live' else 'real' }} run(s) from before the last switch are still in progress and remain tracked{% if mode == 'mock' and not key.source %} once a key is saved{% endif %}.</p>{% endif %}
+      {% if other_active %}<p class="muted small mt-3">{{ other_active }} {{ 'simulated' if mode == 'live' else 'real' }} run(s) from before the last switch are still in progress and remain tracked.</p>{% endif %}
+
+      <div class="key-box mt-4" id="key">
+        <div class="inline space-between">
+          <div>
+            <span class="field-label mb-0">SynovAI class key</span>
+            {% if key.source == 'env' %}
+              <p class="small mt-1">Server env (<code>SYNOVAI_CLASS_KEY</code>) · <code>••••{{ key.last4 }}</code></p>
+            {% elif key.source == 'panel' %}
+              <p class="small mt-1">Saved encrypted · <code>••••{{ key.last4 }}</code> <span class="muted">({{ key.set_at[:10] }} by {{ key.set_by }})</span></p>
+            {% elif key.unreadable %}
+              <p class="status-closed small mt-1">Saved key can't be unlocked ({{ key.kek_source or 'SESSION_SECRET' }} changed). Paste it again.</p>
+            {% else %}
+              <p class="muted small mt-1">No class key yet — create one on your class's WhatSyn tab in SynovAI.</p>
+            {% endif %}
+          </div>
+          <div class="inline">
+            {% if key.source %}<form method="post" action="/admin/synovai-key/check"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn-sm">Check key</button></form>{% endif %}
+            {% if key.panel_saved %}<form method="post" action="/admin/synovai-key/clear"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn-sm danger-sm">Remove</button></form>{% endif %}
+          </div>
+        </div>
+        {% if key.source != 'env' %}
+          {% if key.source %}
+          <details class="mt-2">
+            <summary>Replace class key</summary>
+            <form method="post" action="/admin/synovai-key" autocomplete="off" class="inline mt-2">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input id="class-key-input" class="input-md mono" type="password" name="key" autocomplete="new-password" spellcheck="false" autocapitalize="off" required minlength="16" maxlength="600" placeholder="paste new class key">
+              <button class="secondary">Replace key</button>
+            </form>
+          </details>
+          {% else %}
+          <form method="post" action="/admin/synovai-key" autocomplete="off" class="inline mt-3">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input id="class-key-input" class="input-md mono" type="password" name="key" autocomplete="new-password" spellcheck="false" autocapitalize="off" required minlength="16" maxlength="600" placeholder="paste the class key">
+            <button>Save key</button>
+          </form>
+          {% endif %}
+        {% endif %}
+      </div>
     </div>
 
     <div class="section-block" id="run-tool">
@@ -66,30 +140,33 @@
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <div class="modes">
           <label class="{{ 'on' if panel.run_tool == 'super_sample' }}"><input type="radio" name="run_tool" value="super_sample" {% if panel.run_tool == 'super_sample' %}checked{% endif %}> <strong>SuperSample</strong> <code>super_sample</code>
-            <small>One parameter sweep across allowed lengths, merging unique routes into a single job.</small></label>
+            <small>One sweep across allowed lengths, merging unique routes into one job.</small></label>
           <label class="{{ 'on' if panel.run_tool == 'predict_route' }}"><input type="radio" name="run_tool" value="predict_route" {% if panel.run_tool == 'predict_route' %}checked{% endif %}> <strong>Route prediction</strong> <code>predict_route</code>
             <small>Single WhatSyn route prediction for one target step count.</small></label>
         </div>
-        <div class="field">
-          <label class="field-label" for="ss-lengths">SuperSample route lengths (optional)</label>
-          <input id="ss-lengths" class="input-sm mono" type="text" name="super_sample_lengths" value="{{ panel.super_sample_lengths }}" placeholder="e.g. 2, 4 (blank = all allowed)">
-          <p class="muted small mt-1">Locked on the student confirm screen so students can't accidentally restrict their sweep.</p>
+        <div class="inline">
+          <div class="field mb-0">
+            <label class="field-label" for="ss-lengths">SuperSample lengths (optional)</label>
+            <input id="ss-lengths" class="input-sm mono" type="text" name="super_sample_lengths" value="{{ panel.super_sample_lengths }}" placeholder="e.g. 2, 4 (blank = all)">
+          </div>
+          <button class="secondary">Save run method</button>
         </div>
-        <button>Save run method</button>
       </form>
     </div>
+  </section>
 
-    <div class="section-block" id="tier2">
-      <p class="eyebrow">READ-ONLY WORKBENCH FEATURES</p>
+  <section class="panel" id="tier2">
+    <div class="section-block">
+      <p class="eyebrow">OPTIONAL · $0 READ-ONLY WORKBENCH</p>
       <h2>Optional SynovAI tools</h2>
-      <p class="muted small">Independently toggle each read-only ($0) SynovAI feature for the <strong>Admin</strong> detail view and the <strong>Student</strong> status view. Works automatically in Test mode; in Publish mode, add a read-only API key on the right. Class-wide precursor overlap lives on the <a href="/admin/stockroom">Stockroom</a> tab.</p>
+      <p class="muted small">Toggle each read-only tool independently for <strong>Admin</strong> and <strong>Student</strong> views. Works automatically in Test mode; in Publish mode, pair with a read-only key below. Class-wide shared precursors live on <a href="/admin/stockroom">Stockroom</a>.</p>
       <form method="post" action="/admin/tier2-features" class="mt-3">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <div class="toggle-stack">
           <div class="toggle-row">
             <div class="toggle-desc">
-              <strong>Embedded interactive route tree</strong> <code>/embed</code>
-              <small>Renders SynovAI's interactive route canvas in an expiring iframe (requires SynovAI to allow-list your origin in <code>frame-ancestors</code>).</small>
+              <strong>Interactive route tree</strong> <code>/embed</code>
+              <small>Expiring iframe embed (needs domain on SynovAI's <code>frame-ancestors</code> list).</small>
             </div>
             <div class="toggle-audiences">
               <label class="toggle-pill"><input type="checkbox" name="feat_embed_admin" value="1" {% if panel.feat_embed_admin == '1' %}checked{% endif %}> Admin</label>
@@ -98,8 +175,8 @@
           </div>
           <div class="toggle-row">
             <div class="toggle-desc">
-              <strong>Lab prep &amp; PubChem GHS safety sheet</strong> <code>/lab-prep</code>
-              <small>On-demand bench procedure, reagent CSV, shopping list, and sourced PubChem GHS hazard tables.</small>
+              <strong>Lab prep &amp; PubChem GHS</strong> <code>/lab-prep</code>
+              <small>Bench procedure, reagent CSV, shopping list, and sourced PubChem GHS hazards.</small>
             </div>
             <div class="toggle-audiences">
               <label class="toggle-pill"><input type="checkbox" name="feat_lab_prep_admin" value="1" {% if panel.feat_lab_prep_admin == '1' %}checked{% endif %}> Admin</label>
@@ -108,8 +185,8 @@
           </div>
           <div class="toggle-row">
             <div class="toggle-desc">
-              <strong>Educational &amp; green route scoring lens</strong> <code>/scored</code>
-              <small>Re-ranks routes under SynovAI's built-in Educational, Green, or Process profiles with reaction/hazard filters.</small>
+              <strong>Educational &amp; green scoring</strong> <code>/scored</code>
+              <small>Re-ranks routes under Educational, Green, or Process profiles with filters.</small>
             </div>
             <div class="toggle-audiences">
               <label class="toggle-pill"><input type="checkbox" name="feat_scored_admin" value="1" {% if panel.feat_scored_admin == '1' %}checked{% endif %}> Admin</label>
@@ -120,112 +197,58 @@
         <button class="secondary mt-3">Save feature toggles</button>
       </form>
     </div>
+
+    <div class="section-block" id="read-key">
+      <div class="key-box">
+        <div class="inline space-between">
+          <div>
+            <span class="field-label mb-0">SynovAI read-only key</span>
+            {% if read_key.source == 'env' %}
+              <p class="small mt-1">Server env (<code>SYNOVAI_READ_KEY</code>) · <code>••••{{ read_key.last4 }}</code></p>
+            {% elif read_key.source == 'panel' %}
+              <p class="small mt-1">Saved encrypted · <code>••••{{ read_key.last4 }}</code> <span class="muted">({{ read_key.set_at[:10] }} by {{ read_key.set_by }})</span></p>
+            {% elif read_key.unreadable %}
+              <p class="status-closed small mt-1">Saved read-only key can't be unlocked. Paste it again.</p>
+            {% else %}
+              <p class="muted small mt-1">Optional — create under SynovAI <code>Account → API keys</code> with <strong>Read-only key</strong> ticked (cannot spend money or submit runs).</p>
+            {% endif %}
+          </div>
+          <div class="inline">
+            {% if read_key.source %}<form method="post" action="/admin/synovai-read-key/check"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn-sm">Check key</button></form>{% endif %}
+            {% if read_key.panel_saved %}<form method="post" action="/admin/synovai-read-key/clear"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn-sm danger-sm">Remove</button></form>{% endif %}
+          </div>
+        </div>
+        {% if read_key.source != 'env' %}
+          {% if read_key.source %}
+          <details class="mt-2">
+            <summary>Replace read-only key</summary>
+            <form method="post" action="/admin/synovai-read-key" autocomplete="off" class="inline mt-2">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input id="read-key-input" class="input-md mono" type="password" name="read_key" autocomplete="new-password" spellcheck="false" autocapitalize="off" required minlength="16" maxlength="600" placeholder="paste new read-only key">
+              <button class="secondary">Replace key</button>
+            </form>
+          </details>
+          {% else %}
+          <form method="post" action="/admin/synovai-read-key" autocomplete="off" class="inline mt-3">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input id="read-key-input" class="input-md mono" type="password" name="read_key" autocomplete="new-password" spellcheck="false" autocapitalize="off" required minlength="16" maxlength="600" placeholder="paste read-only key">
+            <button class="secondary">Save key</button>
+          </form>
+          {% endif %}
+        {% endif %}
+      </div>
+    </div>
   </section>
-
-  <div>
-    <section class="panel" id="key">
-      <p class="eyebrow">CREDENTIALS</p>
-      <h2>SynovAI class key</h2>
-      {% if key.source == 'env' %}
-        <p class="small">Set in the server's environment (<code>SYNOVAI_CLASS_KEY</code>), ending in <code>••••{{ key.last4 }}</code>. Environment values override the panel.</p>
-      {% elif key.source == 'panel' %}
-        <p class="small">Stored encrypted, ending in <code>••••{{ key.last4 }}</code>. <span class="muted">Saved {{ key.set_at[:16] | replace('T',' ') }} UTC by {{ key.set_by }}.</span></p>
-      {% elif key.unreadable %}
-        <p class="status-closed small">A key is saved but can't be unlocked ({{ key.kek_source or 'SESSION_SECRET' }} changed). Paste it again.</p>
-      {% else %}
-        <p class="small">No key yet. Open your class's WhatSyn tab in SynovAI, create a class chatbot key, and paste it below.</p>
-      {% endif %}
-      {% if key.source != 'env' %}
-      <form method="post" action="/admin/synovai-key" autocomplete="off">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <div class="field">
-          <label class="field-label" for="class-key-input">{{ 'Replace class key' if key.panel_saved else 'Paste class key' }}</label>
-          <input id="class-key-input" class="input-full mono" type="password" name="key" autocomplete="new-password" spellcheck="false" autocapitalize="off" required minlength="16" maxlength="600" placeholder="paste the class key">
-        </div>
-        <button>{{ 'Replace key' if key.panel_saved else 'Save key' }}</button>
-      </form>
-      {% endif %}
-      <div class="inline mt-3">
-        {% if key.source %}<form method="post" action="/admin/synovai-key/check"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Check key with SynovAI</button></form>{% endif %}
-        {% if key.panel_saved %}<form method="post" action="/admin/synovai-key/clear"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger">Remove saved key</button></form>{% endif %}
-      </div>
-      <p class="muted small mt-3">Encrypted on disk with {{ key.kek_source or 'a server secret' }}; never displayed again or logged.</p>
-    </section>
-
-    <section class="panel" id="read-key">
-      <p class="eyebrow">OPTIONAL · $0 READ-ONLY</p>
-      <h2>SynovAI read-only key</h2>
-      <p class="muted small">Used only by Lab Prep, Educational/Green Scoring, Embedded Route Tree, and the <a href="/admin/stockroom">Stockroom</a> tab in Publish mode. Create a key with <strong>Read-only key</strong> ticked at <code>Account → API keys</code> in SynovAI — it cannot spend money or submit runs.</p>
-      {% if read_key.source == 'env' %}
-        <p class="small mt-2">Set in server environment (<code>SYNOVAI_READ_KEY</code>), ending in <code>••••{{ read_key.last4 }}</code>.</p>
-      {% elif read_key.source == 'panel' %}
-        <p class="small mt-2">Stored encrypted, ending in <code>••••{{ read_key.last4 }}</code>. <span class="muted">Saved {{ read_key.set_at[:16] | replace('T',' ') }} UTC by {{ read_key.set_by }}.</span></p>
-      {% elif read_key.unreadable %}
-        <p class="status-closed small mt-2">A read-only key is saved but can't be unlocked. Paste it again below.</p>
-      {% else %}
-        <p class="small muted mt-2">Not configured yet (Test mode simulates all read-only tools without a key).</p>
-      {% endif %}
-      {% if read_key.source != 'env' %}
-      <form method="post" action="/admin/synovai-read-key" autocomplete="off" class="mt-2">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <div class="field">
-          <label class="field-label" for="read-key-input">{{ 'Replace read-only key' if read_key.panel_saved else 'Paste read-only API key' }}</label>
-          <input id="read-key-input" class="input-full mono" type="password" name="key" autocomplete="new-password" spellcheck="false" autocapitalize="off" required minlength="16" maxlength="600" placeholder="paste read-only key">
-        </div>
-        <button class="secondary">{{ 'Replace read-only key' if read_key.panel_saved else 'Save read-only key' }}</button>
-      </form>
-      {% endif %}
-      <div class="inline mt-3">
-        {% if read_key.source %}<form method="post" action="/admin/synovai-read-key/check"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Check read-only key</button></form>{% endif %}
-        {% if read_key.panel_saved %}<form method="post" action="/admin/synovai-read-key/clear"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger">Remove read-only key</button></form>{% endif %}
-      </div>
-    </section>
-
-    <section class="panel" id="pilot">
-      <p class="eyebrow">ACCESS CONTROL</p>
-      <h2>Invited for publish mode</h2>
-      {% if settings.sso_mode == 'oidc' %}
-        <p class="muted small">Huntington SSO is active, so every {{ settings.student_email_domain }} student can sign in. This list isn't used.</p>
-      {% elif settings.sso_mode == 'codes' %}
-        <p class="muted small">Per-student access codes are active ({{ access_code_count }} on roster). Manage student credentials on the <a href="/admin/students">Students</a> tab.</p>
-      {% else %}
-        <p class="muted small">With test sign-in, publish mode admits only admins and these emails (still requiring the test password).</p>
-        <ul class="list-plain">
-          {% for a in env_pilots %}<li><span class="mono">{{ a }}</span> <span class="muted small">server env</span></li>{% endfor %}
-          {% for a in pilots %}<li><span class="mono">{{ a }}</span>
-            <form method="post" action="/admin/pilot"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="remove" value="{{ a }}"><button class="btn-sm">Remove</button></form></li>
-          {% else %}{% if not env_pilots %}<li class="muted small">No invited emails yet (admins always have access).</li>{% endif %}{% endfor %}
-        </ul>
-        <form method="post" action="/admin/pilot" class="inline">
-          <input type="hidden" name="csrf" value="{{ csrf }}">
-          <input class="input-sm" type="text" name="add" placeholder="emails, comma-separated" required>
-          <button class="secondary">Invite</button>
-        </form>
-      {% endif %}
-    </section>
-  </div>
 </div>
 
-<div class="split-5-7">
+{# Row 3: Intake & System Health | Access, Admins & Recent Activity #}
+<div class="split-5-7 mt-6">
   <section class="panel">
     <div class="section-block">
       <p class="eyebrow">INTAKE RULES</p>
-      <h2>Submissions</h2>
-      <p class="small">Status: {% if panel.submissions_open == '1' %}<span class="status-open">OPEN</span>{% else %}<span class="status-closed">PAUSED</span>{% endif %} for <strong>{{ panel.current_group }}</strong></p>
-      <form method="post" action="/admin/settings">
+      <h2>Student submissions: {% if panel.submissions_open == '1' %}<span class="status-open">OPEN</span>{% else %}<span class="status-closed">PAUSED</span>{% endif %}</h2>
+      <form method="post" action="/admin/settings" class="mt-3">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <div class="field">
-          <label class="field-label" for="grp-input">Submitting group</label>
-          <input id="grp-input" class="input-full" type="text" name="current_group" value="{{ panel.current_group }}" list="groups" maxlength="60" required>
-          <datalist id="groups">{% for g in known_groups %}<option value="{{ g }}">{% endfor %}</datalist>
-        </div>
-        <div class="field">
-          <label class="field-label" for="mismatch-select">Group mismatch in SynovAI</label>
-          <select id="mismatch-select" class="input-full" name="group_mismatch">
-            <option value="warn" {% if panel.group_mismatch == 'warn' %}selected{% endif %}>Warn student, allow submission</option>
-            <option value="block" {% if panel.group_mismatch == 'block' %}selected{% endif %}>Block submission</option>
-          </select>
-        </div>
         <div class="field">
           <label class="field-label" for="open-select">Accepting submissions</label>
           <select id="open-select" class="input-full" name="submissions_open">
@@ -237,149 +260,175 @@
           <label class="field-label" for="closed-msg">Paused banner message</label>
           <input id="closed-msg" class="input-full" type="text" name="closed_message" value="{{ panel.closed_message }}" maxlength="300">
         </div>
-        <button>Save</button>
+        <details class="mt-2 mb-3">
+          <summary>Group settings (default: {{ panel.current_group }})</summary>
+          <div class="field mt-3">
+            <label class="field-label" for="grp-input">Default submitting group</label>
+            <input id="grp-input" class="input-full" type="text" name="current_group" value="{{ panel.current_group }}" list="groups" maxlength="60" required>
+            <datalist id="groups">{% for g in known_groups %}<option value="{{ g }}">{% endfor %}</datalist>
+          </div>
+          <div class="field">
+            <label class="field-label" for="mismatch-select">Group mismatch in SynovAI</label>
+            <select id="mismatch-select" class="input-full" name="group_mismatch">
+              <option value="warn" {% if panel.group_mismatch == 'warn' %}selected{% endif %}>Warn student, allow submission</option>
+              <option value="block" {% if panel.group_mismatch == 'block' %}selected{% endif %}>Block submission</option>
+            </select>
+          </div>
+        </details>
+        <button>Save intake rules</button>
       </form>
     </div>
 
     <div class="section-block">
-      <p class="eyebrow">SYNOVAI TELEMETRY</p>
-      <h2>Engine &amp; poller</h2>
+      <div class="inline space-between">
+        <div>
+          <p class="eyebrow eyebrow-tight">SYSTEM TELEMETRY</p>
+          <h2>Health &amp; limits</h2>
+        </div>
+        <a class="btn-sm" href="/admin/traffic">Traffic monitor</a>
+      </div>
       {% set pct = ((calls_available / calls_per_min) * 100) | int if calls_per_min else 0 %}
-      <table>
-        <tr><th>Mode</th><td>{{ 'Publish: live SynovAI' if mode == 'live' else 'Test: simulated' }} <a href="#mode">change</a></td></tr>
-        <tr><th>Run method</th><td>{{ tool_labels.get(panel.run_tool, panel.run_tool) }} (<code>{{ panel.run_tool }}</code>) <a href="#run-tool">change</a></td></tr>
-        <tr><th>Sign-in</th><td>{% if settings.sso_mode == 'oidc' %}Huntington SSO{% elif settings.sso_mode == 'codes' %}Student access codes (<a href="/admin/students">{{ access_code_count }} active</a>){% else %}Test sign-in{% endif %}</td></tr>
+      <table class="mt-3">
         <tr><th>Calls left this minute</th><td><span class="num"><strong>{{ calls_available }}</strong> / {{ calls_per_min }}</span> <span class="muted small">(reserve {{ reserve }})</span>{% if rate_limit and rate_limit.remote_limit is not none %}<br><span class="mono small muted">SynovAI reported: {{ rate_limit.remote_remaining }} / {{ rate_limit.remote_limit }}{% if rate_limit.remote_reset_in %} (resets in {{ rate_limit.remote_reset_in }}s){% endif %}</span>{% endif %}<div class="meter"><div class="meter-fill" style="width:{{ pct }}%"></div></div></td></tr>
-        <tr><th>SynovAI engine health</th><td>{% if synovai_health %}<span class="pill {{ 'done' if synovai_health.ok else 'failed' }}">{{ 'HEALTHY' if synovai_health.ok else 'DEGRADED' }}</span> <span class="mono small muted">API {{ synovai_health.status }} · DB {{ synovai_health.database }} · Models {{ synovai_health.models }} · {{ synovai_health.latency_ms }}ms ({{ synovai_health.age }})</span>{% if synovai_health.error %}<br><span class="status-closed small">{{ synovai_health.error }}</span>{% endif %}{% else %}<span class="muted small">Not checked yet</span>{% endif %}</td></tr>
-        <tr><th>Live traffic (1h / 24h)</th><td><span class="num"><strong>{{ traffic_stats.last_1h }}</strong> / <strong>{{ traffic_stats.last_24h }}</strong></span> <span class="muted small">({{ traffic_stats.executes_24h }} job(s) · <a href="/admin/traffic">live monitor</a>)</span></td></tr>
+        <tr>
+          <th>SynovAI server status</th>
+          <td>
+            <div class="inline space-between">
+              <div>
+                {% if synovai_health %}<span class="pill {{ 'done' if synovai_health.ok else 'failed' }}">{{ 'HEALTHY' if synovai_health.ok else 'DEGRADED' }}</span> <span class="mono small muted">API {{ synovai_health.status }} · DB {{ synovai_health.database }} · Models {{ synovai_health.models }} ({{ synovai_health.age }})</span>{% if synovai_health.error %}<br><span class="status-closed small">{{ synovai_health.error }}</span>{% endif %}{% else %}<span class="muted small">Not pinged yet</span>{% endif %}
+              </div>
+              <form method="post" action="/admin/synovai-health">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="next_url" value="/admin">
+                <button class="btn-sm" title="Ping SynovAI GET /health to check if their API, database, and ML servers are up">Ping servers</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        <tr><th>Live traffic (1h / 24h)</th><td><span class="num"><strong>{{ traffic_stats.last_1h }}</strong> / <strong>{{ traffic_stats.last_24h }}</strong></span> <span class="muted small">({{ traffic_stats.executes_24h }} job(s))</span></td></tr>
         <tr><th>Background poller</th><td>{% if panel.poller_paused == '1' %}<span class="status-closed">Paused</span> · <a href="/admin/traffic">resume</a>{% elif poller_info.last_check_ago %}<span class="status-open">{{ 'Running' if poller_info.running else 'Last checked' }}</span> · <span class="mono small">{{ poller_info.last_check_ago }}</span>{% if poller_info.last_calls %} ({{ poller_info.last_calls }} call{{ '' if poller_info.last_calls == 1 else 's' }}){% endif %}{% elif poller_info.running %}<span class="status-open">Running</span> · awaiting first tick{% else %}<span class="muted">Not started</span>{% endif %}{% if poller_info.last_error %}<br><span class="status-closed small">Last error ({{ poller_info.last_error_ago }}): {{ poller_info.last_error }}</span>{% endif %}</td></tr>
         <tr><th>Database</th><td>{% if settings.db_persistent %}Kept across deploys{% else %}<span class="status-closed">Erased on each deploy</span>{% endif %}</td></tr>
       </table>
-      <div class="inline mt-4">
-        <form method="post" action="/admin/poll-now">
-          <input type="hidden" name="csrf" value="{{ csrf }}">
-          <button class="secondary">Check run status now</button>
-        </form>
-        <form method="post" action="/admin/synovai-health">
-          <input type="hidden" name="csrf" value="{{ csrf }}">
-          <input type="hidden" name="next_url" value="/admin">
-          <button class="secondary">Check SynovAI health</button>
-        </form>
-        <form method="post" action="/admin/synovai-pause">
-          <input type="hidden" name="csrf" value="{{ csrf }}">
-          <input type="hidden" name="next_url" value="/admin">
-          {% if panel.synovai_paused == '1' %}
-          <input type="hidden" name="paused" value="0">
-          <button>Resume SynovAI traffic</button>
-          {% else %}
-          <input type="hidden" name="paused" value="1">
-          <button class="danger">Emergency pause SynovAI</button>
-          {% endif %}
-        </form>
-      </div>
+      <form method="post" action="/admin/synovai-pause" class="mt-4">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="next_url" value="/admin">
+        {% if panel.synovai_paused == '1' %}
+        <input type="hidden" name="paused" value="0">
+        <button>Resume SynovAI traffic</button>
+        {% else %}
+        <input type="hidden" name="paused" value="1">
+        <button class="danger">Emergency pause SynovAI</button>
+        {% endif %}
+      </form>
     </div>
   </section>
 
   <div>
+    <section class="panel" id="pilot">
+      <div class="section-block">
+        <p class="eyebrow">ACCESS &amp; ADMINISTRATORS</p>
+        <h2>Sign-in &amp; panel access</h2>
+        <p class="muted small">Student sign-in:
+          {% if settings.sso_mode == 'oidc' %}<strong>Huntington SSO</strong> (every <code>{{ settings.student_email_domain }}</code> account).
+          {% elif settings.sso_mode == 'codes' %}<strong>Per-student access codes</strong> ({{ access_code_count }} active · <a href="/admin/students">manage roster &amp; codes</a>).
+          {% else %}<strong>Test sign-in</strong> (in publish mode, only admins and invited emails below may sign in).{% endif %}
+        </p>
+        {% if settings.sso_mode == 'dev' %}
+        <div class="mt-3">
+          <span class="field-label">Invited for publish mode</span>
+          <ul class="list-plain">
+            {% for a in env_pilots %}<li><span class="mono">{{ a }}</span> <span class="muted small">server env</span></li>{% endfor %}
+            {% for a in pilots %}<li><span class="mono">{{ a }}</span>
+              <form method="post" action="/admin/pilot"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="remove" value="{{ a }}"><button class="btn-sm">Remove</button></form></li>
+            {% else %}{% if not env_pilots %}<li class="muted small">No invited emails yet (admins always have access).</li>{% endif %}{% endfor %}
+          </ul>
+          <form method="post" action="/admin/pilot" class="inline mt-2">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input class="input-sm" type="text" name="add" placeholder="emails, comma-separated" required>
+            <button class="secondary">Invite</button>
+          </form>
+        </div>
+        {% endif %}
+      </div>
+
+      <div class="section-block">
+        <span class="field-label">Administrators</span>
+        <ul class="list-plain">
+          {% for a in fixed_admins %}<li><span class="mono">{{ a }}</span> <span class="muted small">set on the server</span></li>{% endfor %}
+          {% for a in extra_admins %}<li><span class="mono">{{ a }}</span>
+            <form method="post" action="/admin/admins"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="remove" value="{{ a }}"><button class="btn-sm">Remove</button></form></li>{% endfor %}
+        </ul>
+        <form method="post" action="/admin/admins" class="inline mt-2">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input class="input-sm" type="email" name="add" placeholder="email@huntington.edu" required>
+          <button class="secondary">Add admin</button>
+        </form>
+      </div>
+    </section>
+
     <section class="panel panel-flush">
       <div class="panel-bar">
         <div>
-          <p class="eyebrow eyebrow-tight">LIVE QUEUE</p>
-          <h2>In progress ({{ active|length }})</h2>
+          <p class="eyebrow eyebrow-tight">AUDIT TRAIL</p>
+          <h2>Recent activity</h2>
         </div>
-        <a class="btn-sm" href="/admin/submissions?status=active">View all</a>
+        <a class="btn-sm" href="/admin/audit">Full log</a>
       </div>
-      {% with rows=active, empty='No runs in progress.' %}{% include "admin/_table.html" %}{% endwith %}
-    </section>
-
-    <section class="panel panel-flush" id="attention">
-      <div class="panel-bar">
-        <div>
-          <p class="eyebrow eyebrow-tight">TRIAGE</p>
-          <h2>Needs attention ({{ attention|length }})</h2>
-        </div>
-        <span class="mono small muted">FAILED · UNCLEAR · FLAGGED</span>
+      <div class="scroll">
+        <table class="list">
+          <tbody>
+          {% for e in audit %}
+          <tr>
+            <td class="mono small muted nowrap">{{ e.at[:16] | replace('T',' ') }}</td>
+            <td class="mono small">{{ e.actor }}</td>
+            <td><code>{{ e.action }}</code>{% if e.sub_id %} <a href="/admin/submissions/{{ e.sub_id }}">#{{ e.sub_id }}</a>{% endif %}</td>
+          </tr>
+          {% else %}<tr><td colspan="3" class="muted">No admin actions yet.</td></tr>{% endfor %}
+          </tbody>
+        </table>
       </div>
-      {% with rows=attention, empty='Nothing needs attention.' %}{% include "admin/_table.html" %}{% endwith %}
     </section>
   </div>
 </div>
 
-<div class="split-5-7">
-  <section class="panel">
-    <p class="eyebrow">ADMINISTRATORS</p>
-    <h2>Who can open this panel</h2>
-    <ul class="list-plain">
-      {% for a in fixed_admins %}<li><span class="mono">{{ a }}</span> <span class="muted small">set on the server</span></li>{% endfor %}
-      {% for a in extra_admins %}<li><span class="mono">{{ a }}</span>
-        <form method="post" action="/admin/admins"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="remove" value="{{ a }}"><button class="btn-sm">Remove</button></form></li>{% endfor %}
-    </ul>
-    <form method="post" action="/admin/admins" class="inline">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input class="input-sm" type="email" name="add" placeholder="email@huntington.edu" required>
-      <button class="secondary">Add</button>
-    </form>
-  </section>
-
-  <section class="panel panel-flush">
-    <div class="panel-bar">
-      <div>
-        <p class="eyebrow eyebrow-tight">AUDIT TRAIL</p>
-        <h2>Recent activity</h2>
-      </div>
-      <a class="btn-sm" href="/admin/audit">Full log</a>
-    </div>
-    <div class="scroll">
-      <table class="list">
-        <tbody>
-        {% for e in audit %}
-        <tr>
-          <td class="mono small muted nowrap">{{ e.at[:16] | replace('T',' ') }}</td>
-          <td class="mono small">{{ e.actor }}</td>
-          <td><code>{{ e.action }}</code>{% if e.sub_id %} <a href="/admin/submissions/{{ e.sub_id }}">#{{ e.sub_id }}</a>{% endif %}</td>
-        </tr>
-        {% else %}<tr><td colspan="3" class="muted">No admin actions yet.</td></tr>{% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </section>
-</div>
-
-<section class="danger-zone" id="data">
-  <div class="inline space-between mb-4">
+{# Row 4: Data Retention & Backups #}
+<section class="danger-zone mt-6" id="data">
+  <div class="inline space-between">
     <div>
       <p class="eyebrow eyebrow-tight">DATA RETENTION &amp; BACKUPS</p>
       <h2>Snapshots &amp; purge</h2>
+      <p class="muted small mt-1">SQLite backup includes submissions, transcripts, routes, settings, and activity log (API keys stay encrypted).</p>
     </div>
     <div class="inline">
       <a class="btn" href="/admin/backup.db">Download SQLite backup (.db)</a>
       <a class="btn secondary" href="/admin/submissions.csv">Download all CSV</a>
     </div>
   </div>
-  <p class="muted small">The SQLite backup includes submissions, transcripts, routes, settings, and the activity log (the SynovAI class key stays encrypted).</p>
-  <hr class="rule">
-  <div class="split-2">
-    <div>
-      <h3>Clean up test-mode runs (<span class="num">{{ test_count }}</span>)</h3>
-      <p class="muted small">Removes only simulated test-mode submissions so class rosters and CSV exports stay clean.</p>
-      <form method="post" action="/admin/purge-test">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <p><label class="check-row"><input type="checkbox" name="confirm" value="1" required> Delete all {{ test_count }} test-mode submission(s)</label></p>
-        <button class="danger" {% if not test_count %}disabled{% endif %}>Delete test-mode runs</button>
-      </form>
+  <details class="mt-4">
+    <summary>Destructive cleanup tools ({{ test_count }} test run{{ '' if test_count == 1 else 's' }} · {{ all_count }} total)</summary>
+    <div class="split-2 mt-4">
+      <div>
+        <h3>Clean up test-mode runs (<span class="num">{{ test_count }}</span>)</h3>
+        <p class="muted small">Removes only simulated test-mode submissions so class rosters and CSV exports stay clean.</p>
+        <form method="post" action="/admin/purge-test">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <p><label class="check-row"><input type="checkbox" name="confirm" value="1" required> Delete all {{ test_count }} test-mode submission(s)</label></p>
+          <button class="danger" {% if not test_count %}disabled{% endif %}>Delete test-mode runs</button>
+        </form>
+      </div>
+      <div>
+        <h3>End-of-semester purge (<span class="num">{{ all_count }}</span> total)</h3>
+        <p class="muted small">Permanently deletes all student submissions and transcripts (download a backup first). Settings and activity log are kept.</p>
+        <form method="post" action="/admin/purge-all">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <p><label class="check-row"><input type="checkbox" name="confirm" value="1" required> I have backed up anything I need</label></p>
+          <div class="inline">
+            <input class="input-sm mono" type="text" name="confirm_text" placeholder="Type DELETE to confirm" required>
+            <button class="danger" {% if not all_count %}disabled{% endif %}>Purge all submissions</button>
+          </div>
+        </form>
+      </div>
     </div>
-    <div>
-      <h3>End-of-semester purge (<span class="num">{{ all_count }}</span> total)</h3>
-      <p class="muted small">Permanently deletes all student submissions and transcripts (download a backup first). Settings and activity log are kept.</p>
-      <form method="post" action="/admin/purge-all">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <p><label class="check-row"><input type="checkbox" name="confirm" value="1" required> I have backed up anything I need</label></p>
-        <div class="inline">
-          <input class="input-sm mono" type="text" name="confirm_text" placeholder="Type DELETE to confirm" required>
-          <button class="danger" {% if not all_count %}disabled{% endif %}>Purge all submissions</button>
-        </div>
-      </form>
-    </div>
-  </div>
+  </details>
 </section>
 {% endblock %}
