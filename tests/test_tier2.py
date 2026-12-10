@@ -140,3 +140,35 @@ def test_stockroom_tab_convergence_and_csv_exports(env2):
     assert l_csv.status_code == 200
     lrows = list(csv.DictReader(io.StringIO(l_csv.text)))
     assert len(lrows) >= 1 and lrows[0]["project_count"]
+
+
+def test_inline_health_json_and_admin_password_change(env2):
+    c, app, mock, real, keys, _ = env2
+    pcsrf = login(c, PROF)
+
+    # Inline JSON health check (no redirect)
+    r = c.post("/admin/synovai-health", data={"csrf": pcsrf, "next_url": "/admin"},
+               headers={"Accept": "application/json"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True and body["health"]["status"] == "ok" and "API ok" in body["message"]
+
+    # Change personal admin password
+    r = c.post("/admin/account/password", data={
+        "csrf": pcsrf, "current_password": "", "new_password": "short", "confirm_password": "short",
+    })
+    assert "at least 8 characters" in r.text
+
+    r = c.post("/admin/account/password", data={
+        "csrf": pcsrf, "current_password": "", "new_password": "MyNewSecret#2026", "confirm_password": "MyNewSecret#2026",
+    })
+    assert "password has been updated" in r.text
+    assert app.state.store.get_admin_password(PROF) is not None
+
+    # Sign out and verify new password works while wrong case/old password fails
+    c.post("/logout")
+    r_bad = c.post("/login", data={"email": PROF, "password": "mynewsecret#2026"})
+    assert r_bad.status_code == 400
+    r_ok = c.post("/login", data={"email": PROF, "password": "MyNewSecret#2026"})
+    assert "/submit" in str(r_ok.url)
+

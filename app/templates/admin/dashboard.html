@@ -144,7 +144,7 @@
           <label class="{{ 'on' if panel.run_tool == 'predict_route' }}"><input type="radio" name="run_tool" value="predict_route" {% if panel.run_tool == 'predict_route' %}checked{% endif %}> <strong>Route prediction</strong> <code>predict_route</code>
             <small>Single WhatSyn route prediction for one target step count.</small></label>
         </div>
-        <div class="inline">
+        <div class="inline align-end">
           <div class="field mb-0">
             <label class="field-label" for="ss-lengths">SuperSample lengths (optional)</label>
             <input id="ss-lengths" class="input-sm mono" type="text" name="super_sample_lengths" value="{{ panel.super_sample_lengths }}" placeholder="e.g. 2, 4 (blank = all)">
@@ -294,15 +294,16 @@
           <th>SynovAI server status</th>
           <td>
             <div class="inline space-between">
-              <div>
+              <div id="dash-health-display">
                 {% if synovai_health %}<span class="pill {{ 'done' if synovai_health.ok else 'failed' }}">{{ 'HEALTHY' if synovai_health.ok else 'DEGRADED' }}</span> <span class="mono small muted">API {{ synovai_health.status }} · DB {{ synovai_health.database }} · Models {{ synovai_health.models }} ({{ synovai_health.age }})</span>{% if synovai_health.error %}<br><span class="status-closed small">{{ synovai_health.error }}</span>{% endif %}{% else %}<span class="muted small">Not pinged yet</span>{% endif %}
               </div>
-              <form method="post" action="/admin/synovai-health">
+              <form method="post" action="/admin/synovai-health" onsubmit="return pingDashHealth(event, this)">
                 <input type="hidden" name="csrf" value="{{ csrf }}">
                 <input type="hidden" name="next_url" value="/admin">
-                <button class="btn-sm" title="Ping SynovAI GET /health to check if their API, database, and ML servers are up">Ping servers</button>
+                <button class="btn-sm" id="dash-ping-btn" title="Ping SynovAI GET /health to check if their API, database, and ML servers are up">Ping servers</button>
               </form>
             </div>
+            <div id="dash-health-banner" class="msg ok mt-2 mb-0" hidden></div>
           </td>
         </tr>
         <tr><th>Live traffic (1h / 24h)</th><td><span class="num"><strong>{{ traffic_stats.last_1h }}</strong> / <strong>{{ traffic_stats.last_24h }}</strong></span> <span class="muted small">({{ traffic_stats.executes_24h }} job(s))</span></td></tr>
@@ -364,6 +365,36 @@
           <button class="secondary">Add admin</button>
         </form>
       </div>
+
+      {% if settings.sso_mode != 'oidc' %}
+      <div class="section-block" id="account-pw">
+        <div class="inline space-between">
+          <div>
+            <span class="field-label mb-0">My admin password</span>
+            <p class="muted small mt-1">Signed in as <code>{{ email }}</code> · {% if has_personal_pw %}<span class="pill done">Personal password set</span>{% else %}Using server default password{% endif %}</p>
+          </div>
+        </div>
+        <details class="mt-2">
+          <summary>{{ 'Change my password' if has_personal_pw else 'Set a personal password' }}</summary>
+          <form method="post" action="/admin/account/password" autocomplete="off" class="mt-3">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <div class="field">
+              <label class="field-label" for="pw-cur">Current password</label>
+              <input id="pw-cur" class="input-md" type="password" name="current_password" autocomplete="current-password" required>
+            </div>
+            <div class="field">
+              <label class="field-label" for="pw-new">New password (8+ characters)</label>
+              <input id="pw-new" class="input-md" type="password" name="new_password" autocomplete="new-password" minlength="8" maxlength="200" required>
+            </div>
+            <div class="field">
+              <label class="field-label" for="pw-conf">Confirm new password</label>
+              <input id="pw-conf" class="input-md" type="password" name="confirm_password" autocomplete="new-password" minlength="8" maxlength="200" required>
+            </div>
+            <button class="secondary">Update my password</button>
+          </form>
+        </details>
+      </div>
+      {% endif %}
     </section>
 
     <section class="panel panel-flush">
@@ -431,4 +462,51 @@
     </div>
   </details>
 </section>
+
+<script>
+function pingDashHealth(ev, form){
+  ev.preventDefault();
+  var btn = document.getElementById("dash-ping-btn");
+  var disp = document.getElementById("dash-health-display");
+  var banner = document.getElementById("dash-health-banner");
+  if(btn){ btn.disabled = true; btn.textContent = "Pinging…"; }
+  fetch(form.action, {
+    method: "POST",
+    body: new FormData(form),
+    headers: {"Accept": "application/json"},
+    credentials: "same-origin"
+  })
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if(disp && d.health){
+        disp.innerHTML = "";
+        var pill = document.createElement("span");
+        pill.className = "pill " + (d.health.ok ? "done" : "failed");
+        pill.textContent = d.health.ok ? "HEALTHY" : "DEGRADED";
+        disp.appendChild(pill);
+        disp.appendChild(document.createTextNode(" "));
+        var meta = document.createElement("span");
+        meta.className = "mono small muted";
+        meta.textContent = "API " + d.health.status + " · DB " + d.health.database + " · Models " + d.health.models + " (" + (d.health.age || "just now") + ")";
+        disp.appendChild(meta);
+      }
+      if(banner){
+        banner.className = "msg " + (d.ok ? "ok" : "bad") + " mt-2 mb-0";
+        banner.textContent = d.message || (d.ok ? "SynovAI servers healthy." : "Health check failed.");
+        banner.hidden = false;
+      }
+    })
+    .catch(function(){
+      if(banner){
+        banner.className = "msg bad mt-2 mb-0";
+        banner.textContent = "Could not reach server to run health check.";
+        banner.hidden = false;
+      }
+    })
+    .finally(function(){
+      if(btn){ btn.disabled = false; btn.textContent = "Ping servers"; }
+    });
+  return false;
+}
+</script>
 {% endblock %}

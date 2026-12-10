@@ -92,10 +92,10 @@
     <section class="panel">
       <div class="panel-head">
         <h2>SynovAI engine health</h2>
-        <form method="post" action="/admin/synovai-health">
+        <form method="post" action="/admin/synovai-health" onsubmit="return pingTrafficHealth(event, this)">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <input type="hidden" name="next_url" value="/admin/traffic">
-          <button class="btn-sm">Check health</button>
+          <button class="btn-sm" id="traffic-ping-btn">Ping servers</button>
         </form>
       </div>
       <div id="health-box">
@@ -109,9 +109,10 @@
         {% if h.error %}<p class="status-closed small mt-2">{{ h.error }}</p>{% endif %}
         <p class="mono small muted mt-2">Checked {{ h.age }} · {{ h.latency_ms }}ms ({{ h.mode }})</p>
       {% else %}
-        <p class="muted small">Click <em>Check health</em> to ping SynovAI's <code>GET /health</code> endpoint (API, database, and model server status).</p>
+        <p class="muted small">Click <em>Ping servers</em> to check SynovAI's <code>GET /health</code> endpoint (API, database, and model server status).</p>
       {% endif %}
       </div>
+      <div id="traffic-health-banner" class="msg ok mt-2 mb-0" hidden></div>
     </section>
 
     <section class="panel">
@@ -265,5 +266,55 @@ function refreshTraffic(){
     }).catch(function(){});
 }
 setInterval(refreshTraffic, 5000);
+function pingTrafficHealth(ev, form){
+  ev.preventDefault();
+  var btn = document.getElementById("traffic-ping-btn");
+  var box = document.getElementById("health-box");
+  var banner = document.getElementById("traffic-health-banner");
+  if(btn){ btn.disabled = true; btn.textContent = "Pinging…"; }
+  fetch(form.action, {
+    method: "POST",
+    body: new FormData(form),
+    headers: {"Accept": "application/json"},
+    credentials: "same-origin"
+  })
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if(box && d.health){
+        var h = d.health;
+        box.innerHTML = "";
+        var grid = document.createElement("div");
+        grid.className = "health-grid";
+        [["API", h.status], ["DATABASE", h.database], ["MODELS", h.models]].forEach(function(pair){
+          var item = document.createElement("div"); item.className = "health-item";
+          var lbl = document.createElement("span"); lbl.className = "mono small muted"; lbl.textContent = pair[0];
+          var pill = document.createElement("span"); pill.className = "pill " + (pair[1] === "ok" ? "done" : "failed"); pill.textContent = String(pair[1] || "unknown").toUpperCase();
+          item.appendChild(lbl); item.appendChild(pill); grid.appendChild(item);
+        });
+        box.appendChild(grid);
+        var meta = document.createElement("p");
+        meta.className = "mono small muted mt-2";
+        meta.textContent = "Checked " + (h.age || "just now") + " · " + h.latency_ms + "ms (" + h.mode + ")";
+        box.appendChild(meta);
+      }
+      if(banner){
+        banner.className = "msg " + (d.ok ? "ok" : "bad") + " mt-2 mb-0";
+        banner.textContent = d.message || (d.ok ? "SynovAI servers healthy." : "Health check failed.");
+        banner.hidden = false;
+      }
+      refreshTraffic();
+    })
+    .catch(function(){
+      if(banner){
+        banner.className = "msg bad mt-2 mb-0";
+        banner.textContent = "Could not reach server to run health check.";
+        banner.hidden = false;
+      }
+    })
+    .finally(function(){
+      if(btn){ btn.disabled = false; btn.textContent = "Ping servers"; }
+    });
+  return false;
+}
 </script>
 {% endblock %}

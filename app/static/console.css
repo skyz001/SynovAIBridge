@@ -2258,6 +2258,10 @@ table.rtable th {
   margin-bottom: 0;
 }
 
+.inline.align-end {
+  align-items: flex-end;
+}
+
 .mt-6 {
   margin-top: var(--space-6);
 }

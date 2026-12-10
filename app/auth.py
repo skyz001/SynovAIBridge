@@ -59,6 +59,26 @@ def verify_access_code(code: str, stored: str) -> bool:
     return secrets.compare_digest(actual, expected)
 
 
+def hash_password(password: str) -> str:
+    """Salted PBKDF2-SHA256 hash for case-sensitive admin passwords."""
+    salt = secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PBKDF2_ITERS, dklen=32)
+    return f"{salt.hex()}:{dk.hex()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        salt_hex, dk_hex = stored.split(":", 1)
+        salt = bytes.fromhex(salt_hex)
+        expected = bytes.fromhex(dk_hex)
+    except ValueError:
+        return False
+    if not password:
+        return False
+    actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PBKDF2_ITERS, dklen=32)
+    return secrets.compare_digest(actual, expected)
+
+
 class LoginLimiter:
     """In-memory sliding-window throttle for failed POST /login attempts (per IP and per email)."""
 
@@ -123,6 +143,12 @@ def require_email(request: Request) -> str:
         if not row or (sig and not secrets.compare_digest(sig, row["code_hash"][:16])):
             request.session.clear()
             raise HTTPException(status_code=303, headers={"Location": "/login"})
+    if is_instructor(request):
+        pw_row = request.app.state.store.get_admin_password(email)
+        pw_sig = request.session.get("pw_sig", "")
+        if pw_row and pw_sig and not secrets.compare_digest(pw_sig, pw_row["pw_hash"][:16]):
+            request.session.clear()
+            raise HTTPException(status_code=303, headers={"Location": "/login"})
     return email
 
 
@@ -168,29 +194,68 @@ def dev_login_error(settings, email: str, password: str = "", allowed: Optional[
     return None
 
 
-def codes_login_error(app, email: str, code: str) -> tuple[Optional[str], str]:
-    """Verify email + personal access code (or instructor password for admins). Returns (error, code_sig)."""
+def verify_admin_current_password(app, email: str, password: str) -> bool:
+    """Verify an instructor's current password (personal override if set, else server env password)."""
+    pw_row = app.state.store.get_admin_password(email)
+    if pw_row:
+        return verify_password(password, pw_row["pw_hash"])
+    settings = app.state.settings
+    expected = (
+        (settings.admin_login_password or settings.test_login_password)
+        if settings.sso_mode == "codes"
+        else settings.test_login_password
+    )
+    if not expected:
+        return True  # dev mode with no password configured
+    return secrets.compare_digest(password.encode("utf-8"), expected.encode("utf-8"))
+
+
+def dev_login_check(app, email: str, password: str = "", allowed: Optional[set[str]] = None) -> tuple[Optional[str], str]:
+    """Verify dev sign-in, honoring a per-admin personal password if set. Returns (error, pw_sig)."""
     if not EMAIL_RE.match(email):
         return "That doesn't look like an email address.", ""
+    if allowed is not None and email not in allowed:
+        return "Only invited emails can use this sign-in right now. Ask your instructor to add you.", ""
+    fixed, extra = admin_emails(app)
+    if email in fixed or email in extra:
+        pw_row = app.state.store.get_admin_password(email)
+        if pw_row:
+            if verify_password(password, pw_row["pw_hash"]):
+                return None, pw_row["pw_hash"][:16]
+            return "Wrong password.", ""
+    return dev_login_error(app.state.settings, email, password, allowed), ""
+
+
+def codes_login_error(app, email: str, code: str) -> tuple[Optional[str], str, str]:
+    """Verify email + personal access code (or instructor password). Returns (error, code_sig, pw_sig)."""
+    if not EMAIL_RE.match(email):
+        return "That doesn't look like an email address.", "", ""
     settings = app.state.settings
     fixed, extra = admin_emails(app)
     if email in fixed or email in extra:
-        admin_pw = settings.admin_login_password or settings.test_login_password
-        if admin_pw and secrets.compare_digest(code.encode(), admin_pw.encode()):
-            return None, ""
+        pw_row = app.state.store.get_admin_password(email)
+        if pw_row:
+            if verify_password(code, pw_row["pw_hash"]):
+                return None, "", pw_row["pw_hash"][:16]
+        else:
+            admin_pw = settings.admin_login_password or settings.test_login_password
+            if admin_pw and secrets.compare_digest(code.encode(), admin_pw.encode()):
+                return None, "", ""
     row = app.state.store.get_access_code(email)
     if row and verify_access_code(code, row["code_hash"]):
         app.state.store.mark_access_code_used(email)
-        return None, row["code_hash"][:16]
-    return "Incorrect email or access code. Check the code from your instructor and try again.", ""
+        return None, row["code_hash"][:16], ""
+    return "Incorrect email or access code. Check the code from your instructor and try again.", "", ""
 
 
-def sign_in(request: Request, email: str, *, code_sig: str = "") -> None:
+def sign_in(request: Request, email: str, *, code_sig: str = "", pw_sig: str = "") -> None:
     request.session.clear()
     request.session["email"] = email.strip().lower()
     request.session["csrf"] = secrets.token_urlsafe(24)
     if code_sig:
         request.session["code_sig"] = code_sig
+    if pw_sig:
+        request.session["pw_sig"] = pw_sig
 
 
 def csrf_token(request: Request) -> str:

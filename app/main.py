@@ -154,16 +154,17 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
             return render(request, "login.html", 429,
                           error="Too many failed sign-in attempts. Please wait a few minutes and try again.")
         code_sig = ""
+        pw_sig = ""
         if settings.sso_mode == "codes":
-            err, code_sig = auth.codes_login_error(app, email, password)
+            err, code_sig, pw_sig = auth.codes_login_error(app, email, password)
         else:
-            err = auth.dev_login_error(settings, email, password, auth.test_login_allowed(app))
+            err, pw_sig = auth.dev_login_check(app, email, password, auth.test_login_allowed(app))
         if err:
             limiter.record_failure(ip, email)
             await asyncio.sleep(1)  # slow down password guessing
             return render(request, "login.html", 400, error=err)
         limiter.clear_email(email)
-        auth.sign_in(request, email, code_sig=code_sig)
+        auth.sign_in(request, email, code_sig=code_sig, pw_sig=pw_sig)
         return RedirectResponse("/submit", 303)
 
     @app.get("/sso/start")

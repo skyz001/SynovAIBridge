@@ -80,6 +80,12 @@ CREATE TABLE IF NOT EXISTS student_groups (
     updated_at   TEXT NOT NULL,
     updated_by   TEXT NOT NULL
 );
+-- Per-admin personal password overrides (salted PBKDF2-SHA256 hashes, never plaintext).
+CREATE TABLE IF NOT EXISTS admin_passwords (
+    email        TEXT PRIMARY KEY,
+    pw_hash      TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
+);
 -- Outbound SynovAI API traffic log (never stores API keys or full response bodies).
 CREATE TABLE IF NOT EXISTS synovai_requests (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -299,6 +305,27 @@ class Store:
             "updated_at=excluded.updated_at, updated_by=excluded.updated_by",
             (em, grp, now_iso(), actor),
         )
+
+    # ------------------------------------------------------------ per-admin personal passwords
+    def get_admin_password(self, email: str) -> Optional[dict]:
+        row = self._exec(
+            "SELECT email, pw_hash, updated_at FROM admin_passwords WHERE email=?",
+            (email.strip().lower(),),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def set_admin_password(self, email: str, pw_hash: str) -> None:
+        self._exec(
+            "INSERT INTO admin_passwords (email, pw_hash, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(email) DO UPDATE SET pw_hash=excluded.pw_hash, updated_at=excluded.updated_at",
+            (email.strip().lower(), pw_hash, now_iso()),
+        )
+
+    def delete_admin_password(self, email: str) -> bool:
+        return self._exec(
+            "DELETE FROM admin_passwords WHERE email=?",
+            (email.strip().lower(),),
+        ).rowcount > 0
 
     # ------------------------------------------------------------ SynovAI traffic monitor
     def log_synovai_request(self, *, run_mode: str, source: str, method: str, path: str,

@@ -120,7 +120,7 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
     # ------------------------------------------------------------ dashboard
     @app.get("/admin", response_class=HTMLResponse)
     async def dashboard(request: Request):
-        require_admin(request)
+        actor = require_admin(request)
         counts = store.status_counts()
         tiles = {k: sum(counts.get(s, 0) for s in v) for k, v in STATUS_GROUPS.items()}
         tiles["total"] = sum(n for s, n in counts.items() if s not in ("draft", "cancelled"))
@@ -153,7 +153,7 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
                       live_pause_reason=bridge.live_pause_reason(),
                       test_count=store.count_test_submissions(), all_count=store.count_all_submissions(),
                       access_code_count=len(store.list_access_codes()),
-                      group_of=group_of,
+                      group_of=group_of, has_personal_pw=bool(store.get_admin_password(actor)),
                       fixed_admins=sorted(fixed), extra_admins=sorted(extra), msg=request.session.pop("flash", ""))
         resp.headers["Cache-Control"] = "no-store"
         return resp
@@ -201,6 +201,26 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
                 msg = f"Removed {remove}."
         store.set_setting("extra_admins", ",".join(sorted(extra)))
         return go(request, "/admin", msg)
+
+    @app.post("/admin/account/password")
+    async def change_own_password(request: Request, csrf: str = Form(""), current_password: str = Form(""),
+                                  new_password: str = Form(""), confirm_password: str = Form("")):
+        actor = admin_post(request, csrf)
+        if settings.sso_mode == "oidc":
+            return go(request, "/admin#pilot", "Passwords are managed by Microsoft Entra SSO.")
+        if not auth.verify_admin_current_password(app, actor, current_password):
+            return go(request, "/admin#pilot", "Current password is incorrect.")
+        if len(new_password) < 8:
+            return go(request, "/admin#pilot", "New password must be at least 8 characters.")
+        if len(new_password) > 200:
+            return go(request, "/admin#pilot", "New password is too long.")
+        if new_password != confirm_password:
+            return go(request, "/admin#pilot", "New password and confirmation did not match.")
+        pw_hash = auth.hash_password(new_password)
+        store.set_admin_password(actor, pw_hash)
+        request.session["pw_sig"] = pw_hash[:16]
+        store.audit(actor, "change_password", "updated personal admin password")
+        return go(request, "/admin#pilot", "Your password has been updated. Other sessions on this account will need to sign in again.")
 
     # ------------------------------------------------------------ mode and key
     @app.post("/admin/mode")
@@ -416,27 +436,39 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
     async def check_synovai_health(request: Request, csrf: str = Form(""), next_url: str = Form("/admin/traffic")):
         actor = admin_post(request, csrf)
         dest = next_url if next_url in ("/admin", "/admin/traffic") else "/admin/traffic"
+        wants_json = "application/json" in (request.headers.get("accept") or "").lower()
         mode = bridge.mode
         client = bridge.client_for(mode)
         if client is None:
-            return go(request, dest, "No SynovAI client available to check.")
+            msg = "No SynovAI client available to check."
+            if wants_json:
+                return JSONResponse({"ok": False, "message": msg, "health": None}, headers={"Cache-Control": "no-store"})
+            return go(request, dest, msg)
         t0 = time.monotonic()
         try:
             data = await client.health(max_wait=5.0, source="admin_health", actor=actor)
         except SynovAIError as exc:
             ms = int((time.monotonic() - t0) * 1000)
-            bridge.record_health(mode, ok=False, status="error", database="unknown", models="unknown",
-                                 error=exc.message, latency_ms=ms)
+            snap = bridge.record_health(mode, ok=False, status="error", database="unknown", models="unknown",
+                                        error=exc.message, latency_ms=ms)
             store.audit(actor, "check_health", f"{mode}: error ({exc.code})")
-            return go(request, dest, f"SynovAI health check failed: {exc.message}")
+            msg = f"SynovAI health check failed: {exc.message}"
+            if wants_json:
+                return JSONResponse({"ok": False, "message": msg, "health": {**snap, "age": "just now"}},
+                                    headers={"Cache-Control": "no-store"})
+            return go(request, dest, msg)
         ms = int((time.monotonic() - t0) * 1000)
         st = str(data.get("status") or "ok")
         db_st = str(data.get("database") or "ok")
         mod_st = str(data.get("models") or "ok")
         ok = st.lower() == "ok" and db_st.lower() == "ok" and mod_st.lower() == "ok"
-        bridge.record_health(mode, ok=ok, status=st, database=db_st, models=mod_st, latency_ms=ms)
+        snap = bridge.record_health(mode, ok=ok, status=st, database=db_st, models=mod_st, latency_ms=ms)
         store.audit(actor, "check_health", f"{mode}: api={st} db={db_st} models={mod_st} ({ms}ms)")
-        return go(request, dest, f"SynovAI health ({mode}): API {st} · DB {db_st} · Models {mod_st} ({ms}ms).")
+        msg = f"SynovAI health ({mode}): API {st} · DB {db_st} · Models {mod_st} ({ms}ms)."
+        if wants_json:
+            return JSONResponse({"ok": ok, "message": msg, "health": {**snap, "age": "just now"}},
+                                headers={"Cache-Control": "no-store"})
+        return go(request, dest, msg)
 
     # ------------------------------------------------------------ traffic monitor & kill switch
     def _traffic_payload(live_only: bool) -> dict:
