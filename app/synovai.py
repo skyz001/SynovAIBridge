@@ -1,12 +1,14 @@
 """SynovAI class-key client (live or mock).
 
-Only three calls exist for a class key:
+Class chatbot key endpoints:
   GET  /class/projects?on_behalf_of=<email>
   POST /execute            (tool=super_sample or tool=predict_route)
   GET  /jobs/{id}
+  GET  /jobs               (metadata list of jobs submitted by this key)
+  GET  /health             (unauthenticated platform health check)
 
 The key is sent only in the Authorization header and never logged.
-All calls go through one rate limiter so the whole class stays under 60 calls/min.
+All calls go through one rate limiter so the whole class stays under the key's calls/min limit.
 """
 from __future__ import annotations
 
@@ -119,6 +121,61 @@ class SynovAIClient:
         self.mode = mode
         self._on_call = on_call
         self._pause_check = pause_check
+        # Last X-RateLimit-* headers reported by SynovAI.
+        self.remote_limit: Optional[int] = None
+        self.remote_remaining: Optional[int] = None
+        self.remote_reset: Optional[float] = None
+        self.remote_updated_at: Optional[float] = None
+
+    def _capture_rate_headers(self, headers: dict[str, str]) -> None:
+        if not headers:
+            return
+        seen = False
+        raw_lim = headers.get("x-ratelimit-limit")
+        if raw_lim is not None:
+            try:
+                lim = int(float(raw_lim))
+                if 1 <= lim <= 1000:
+                    self.remote_limit = lim
+                    if self.mode == "live":
+                        self.limiter.per_minute = lim
+                    seen = True
+            except ValueError:
+                pass
+        raw_rem = headers.get("x-ratelimit-remaining")
+        if raw_rem is not None:
+            try:
+                self.remote_remaining = max(0, int(float(raw_rem)))
+                seen = True
+            except ValueError:
+                pass
+        raw_rst = headers.get("x-ratelimit-reset")
+        if raw_rst is not None:
+            try:
+                v = float(raw_rst)
+                self.remote_reset = v if v > 1e9 else (time.time() + max(0.0, v))
+                seen = True
+            except ValueError:
+                pass
+        if seen:
+            self.remote_updated_at = time.time()
+
+    def rate_limit_snapshot(self) -> dict[str, Any]:
+        now = time.time()
+        reset_in = None
+        if self.remote_reset is not None:
+            rem_s = int(round(self.remote_reset - now))
+            if rem_s > 0:
+                reset_in = rem_s
+        age_s = int(round(now - self.remote_updated_at)) if self.remote_updated_at is not None else None
+        return {
+            "local_available": self.limiter.available(),
+            "local_limit": self.limiter.per_minute,
+            "remote_limit": self.remote_limit,
+            "remote_remaining": self.remote_remaining,
+            "remote_reset_in": reset_in,
+            "remote_age_s": age_s,
+        }
 
     def _record(self, *, source: str, method: str, path: str, actor: str,
                 status_code: int, ok: bool, duration_ms: int, detail: str = "") -> None:
@@ -157,6 +214,7 @@ class SynovAIClient:
                 raise SynovAIError("network_error", f"Couldn't reach SynovAI ({type(exc).__name__}).") from exc
 
             ms = int((time.monotonic() - t0) * 1000)
+            self._capture_rate_headers(resp.headers)
             body = resp.body if isinstance(resp.body, dict) else {}
             code = body.get("code")
             if resp.status == 429 or code in RETRYABLE_429:
@@ -171,7 +229,7 @@ class SynovAIClient:
                 raise SynovAIError(code or "rate_limit_exceeded",
                                    body.get("error") or "SynovAI is busy. Please try again shortly.",
                                    resp.status, retry_after=ra, body=body)
-            if resp.status >= 400 or (code and body.get("status") != "success" and body.get("status") != "accepted"):
+            if resp.status >= 400 or (code and body.get("status") not in ("success", "accepted", "ok")):
                 err_code = str(code or f"http_{resp.status}")
                 self._record(source=source, method=method, path=clean_path, actor=actor,
                              status_code=resp.status, ok=False, duration_ms=ms, detail=err_code)
@@ -184,9 +242,20 @@ class SynovAIClient:
             return body
         raise AssertionError("unreachable")
 
+    async def health(self, max_wait: float = 5.0, *, source: str = "health_check", actor: str = "") -> dict:
+        return await self._call("GET", "/health", max_wait=max_wait, retries=0, source=source, actor=actor)
+
     async def get_projects(self, email: str, max_wait: float = 15.0, *, source: str = "get_projects") -> dict:
         return await self._call("GET", "/class/projects", params={"on_behalf_of": email},
                                 max_wait=max_wait, source=source, actor=email)
+
+    async def list_jobs(self, *, limit: int = 50, status: Optional[str] = None,
+                        max_wait: float = 15.0, source: str = "list_jobs", actor: str = "") -> dict:
+        params: dict[str, Any] = {"limit": max(1, min(100, int(limit)))}
+        if status in ("running", "success", "error"):
+            params["status"] = status
+        return await self._call("GET", "/jobs", params=params, max_wait=max_wait, retries=0,
+                                source=source, actor=actor)
 
     async def execute(self, *, email: str, class_project: Optional[str], name: str,
                       smiles: str, num_steps: Optional[int] = None,
@@ -308,8 +377,18 @@ class MockBackend:
 
     async def request(self, method: str, path: str, params=None, json=None) -> RawResponse:
         self.calls.append((method, path))
-        ok = lambda b, s=200: RawResponse(s, {}, b)  # noqa: E731
-        err = lambda s, code, msg, **kw: RawResponse(s, kw.pop("headers", {}), {"status": "error", "code": code, "error": msg, **kw})  # noqa: E731
+        rem = max(0, 60 - (len(self.calls) % 60))
+        rl_headers = {
+            "x-ratelimit-limit": "60",
+            "x-ratelimit-remaining": str(rem),
+            "x-ratelimit-reset": str(int(self.clock()) + 60),
+        }
+        ok = lambda b, s=200: RawResponse(s, dict(rl_headers), b)  # noqa: E731
+        err = lambda s, code, msg, **kw: RawResponse(s, {**rl_headers, **kw.pop("headers", {})}, {"status": "error", "code": code, "error": msg, **kw})  # noqa: E731
+
+        if method == "GET" and path == "/health":
+            ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.clock()))
+            return ok({"status": "ok", "database": "ok", "models": "ok", "timestamp": ts})
 
         if method == "GET" and path == "/class/projects":
             email = (params or {}).get("on_behalf_of", "")
@@ -319,6 +398,23 @@ class MockBackend:
             return ok({"status": "success", "class": {"id": "mockclass", "name": "CH 264 Organic Chemistry II (mock)"},
                        "run_types": ["predict_route", "super_sample"], "allowed_lengths": self.allowed_lengths,
                        "closes_at": "2027-05-01T00:00:00.000Z", "projects": self._projects(email)})
+
+        if method == "GET" and path == "/jobs":
+            status_filter = (params or {}).get("status")
+            limit = int((params or {}).get("limit") or 50)
+            items = []
+            for job in sorted(self.jobs.values(), key=lambda j: j.created, reverse=True):
+                age = self.clock() - job.created
+                st = "running" if age < self.job_seconds else ("error" if job.fail else "success")
+                if status_filter and st != status_filter:
+                    continue
+                created_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(job.created))
+                updated_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(job.created + min(age, self.job_seconds)))
+                items.append({"job_id": job.id, "status": st, "batch_id": None,
+                              "created_at": created_iso, "updated_at": updated_iso})
+                if len(items) >= limit:
+                    break
+            return ok({"status": "ok", "data": {"jobs": items, "next_cursor": None}})
 
         if method == "POST" and path == "/execute":
             j = json or {}
@@ -366,14 +462,39 @@ class MockBackend:
                 self.super_sample_used[email] = self.super_sample_used.get(email, 0) + 1
             else:
                 self.runs_used[email] = self.runs_used.get(email, 0) + 1
+            raw_smi = params_["smiles"]
+            desalted = None
+            run_smi = raw_smi
+            if "." in raw_smi:
+                parts = [p for p in raw_smi.split(".") if p]
+                parent = max(parts, key=len)
+                removed = [p for p in parts if p != parent]
+                if removed:
+                    run_smi = parent
+                    desalted = {
+                        "original_smiles": raw_smi,
+                        "submitted_smiles": parent,
+                        "removed": removed,
+                        "neutralized": False,
+                        "note": f"Counter-ion ({', '.join(removed)}) was stripped before running the parent structure.",
+                    }
             jid = "mockjob" + hashlib.sha1(f"{email}{name}{tool}{self.clock()}{len(self.jobs)}".encode()).hexdigest()[:10]
-            self.jobs[jid] = _MockJob(jid, email, name, params_["smiles"], steps, pid, self.clock(),
+            self.jobs[jid] = _MockJob(jid, email, name, run_smi, steps, pid, self.clock(),
                                       fail="failrun" in lname, tool=tool, lengths=lengths)
-            return ok({"status": "accepted", "job_id": jid, "poll_url": f"/api/v1/jobs/{jid}",
-                       "view_url": f"https://mock.synovai.invalid/tasks/{jid}",
-                       "project_url": "https://mock.synovai.invalid/projects/mockgroup",
-                       "queue_position": 2, "class_project": pid, "on_behalf_of": email,
-                       "tool": tool, "cost_usd": 0}, 202)
+            acc: dict[str, Any] = {
+                "status": "accepted", "job_id": jid, "poll_url": f"/api/v1/jobs/{jid}",
+                "view_url": f"https://mock.synovai.invalid/tasks/{jid}",
+                "project_url": "https://mock.synovai.invalid/projects/mockgroup",
+                "queue_position": 2, "class_project": pid, "on_behalf_of": email,
+                "tool": tool, "cost_usd": 0, "schema_version": "1.0",
+            }
+            if tool == "super_sample":
+                acc["lengths"] = lengths
+                acc["grid_size"] = len(lengths) * 8
+                acc["sweeping"] = f"{', '.join(map(str, lengths))} steps · all precedence levels · deep search on and off"
+            if desalted:
+                acc["desalted"] = desalted
+            return ok(acc, 202)
 
         if method == "GET" and path.startswith("/jobs/"):
             job = self.jobs.get(path.rsplit("/", 1)[-1])
@@ -392,17 +513,26 @@ class MockBackend:
 
 
 def _mock_result(smiles: str) -> dict:
-    """A made-up route tree in SynovAI's result shape (path_dicts / max_conf_idx), for the mock only.
+    """Made-up route trees in SynovAI's result shape (path_dicts / max_conf_idx), for the mock only.
 
-    The chemistry is not real: the target is "made" from itself plus two common reagents, so the
-    route explainer has something of the right shape to draw in test mode.
+    The chemistry is not real: the target is "made" from itself plus common reagents, so the
+    route explainer and route comparison tools have realistic multi-route data in test mode.
     """
-    def md(rxn, reagents, solvents, y, sd):
+    def md(rxn, reagents, solvents, y, sd, sc=8, cf=9, refs=(101, 102)):
         return {"rxn_type": rxn, "est_yield": y, "std_yield": sd, "top_reagent": reagents,
-                "top_solvent": solvents, "scalabilityindex": 8, "confidenceestimate": 9}
+                "top_solvent": solvents, "scalabilityindex": sc, "confidenceestimate": cf,
+                "internal_reference_index": list(refs)}
     first = {"smiles": smiles, "children": [{"smiles": smiles}, {"smiles": "CC(=O)OC(C)=O"}],
-             "reference_metadata": md("Mockacetylation", ["c1ccncc1"], ["ClCCl"], 85, 10)}
-    route = {"smiles": smiles, "children": [first],
-             "reference_metadata": md("Mockdeprotection", ["O[Na]"], ["CO", "O"], 90, 5),
-             "route_scores": {"average_confidence": 9, "no_reference_count": 0, "average_scalability": 8}}
-    return {"path_dicts": [route], "max_conf_idx": 0}
+             "reference_metadata": md("Mockacetylation", ["c1ccncc1"], ["ClCCl"], 85, 10, 8, 9, (101, 102))}
+    route1 = {"smiles": smiles, "children": [first],
+              "reference_metadata": md("Mockdeprotection", ["O[Na]"], ["CO", "O"], 90, 5, 8, 9, (204,)),
+              "route_scores": {"average_confidence": 9.0, "no_reference_count": 0, "average_scalability": 8.0}}
+
+    alt1 = {"smiles": smiles, "children": [{"smiles": smiles}, {"smiles": "CCO"}],
+            "reference_metadata": md("Fischeresterification", ["O=S(=O)(O)O"], ["CCO"], 82, 8, 9, 7.5, (301,))}
+    alt2 = {"smiles": smiles, "children": [alt1, {"smiles": "CC(=O)O"}],
+            "reference_metadata": md("N-acetylation", ["CCN(CC)CC"], ["CCOC(C)=O"], 76, 9, 8, 7.2, (302, 303))}
+    route2 = {"smiles": smiles, "children": [alt2],
+              "reference_metadata": md("Hydrolysis", ["O=C(O[K])O[K]"], ["CO", "O"], 88, 6, 8, 7.8, (304,)),
+              "route_scores": {"average_confidence": 7.5, "no_reference_count": 0, "average_scalability": 8.3}}
+    return {"path_dicts": [route1, route2], "max_conf_idx": 0}

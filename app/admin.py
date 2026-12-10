@@ -13,7 +13,8 @@ import csv
 import io
 import json
 import re
-from typing import Callable
+import time
+from typing import Callable, Optional
 
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -144,6 +145,8 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
                       active=store.search(status="active", limit=50), audit=store.audit_entries(15),
                       known_groups=known_groups, calls_available=client.limiter.available(),
                       calls_per_min=client.limiter.per_minute, reserve=poller.RESERVE,
+                      rate_limit=client.rate_limit_snapshot(),
+                      synovai_health=bridge.health_snapshot(mode),
                       poller_info=poller_status.summary() if poller_status else {},
                       traffic_stats=store.synovai_traffic_stats(live_only=True),
                       live_pause_reason=bridge.live_pause_reason(),
@@ -340,17 +343,50 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         store.audit(actor, "poll_now", f"{calls} SynovAI call(s)")
         return go(request, "/admin", f"Checked SynovAI ({calls} call(s) used).")
 
+    @app.post("/admin/synovai-health")
+    async def check_synovai_health(request: Request, csrf: str = Form(""), next_url: str = Form("/admin/traffic")):
+        actor = admin_post(request, csrf)
+        dest = next_url if next_url in ("/admin", "/admin/traffic") else "/admin/traffic"
+        mode = bridge.mode
+        client = bridge.client_for(mode)
+        if client is None:
+            return go(request, dest, "No SynovAI client available to check.")
+        t0 = time.monotonic()
+        try:
+            data = await client.health(max_wait=5.0, source="admin_health", actor=actor)
+        except SynovAIError as exc:
+            ms = int((time.monotonic() - t0) * 1000)
+            bridge.record_health(mode, ok=False, status="error", database="unknown", models="unknown",
+                                 error=exc.message, latency_ms=ms)
+            store.audit(actor, "check_health", f"{mode}: error ({exc.code})")
+            return go(request, dest, f"SynovAI health check failed: {exc.message}")
+        ms = int((time.monotonic() - t0) * 1000)
+        st = str(data.get("status") or "ok")
+        db_st = str(data.get("database") or "ok")
+        mod_st = str(data.get("models") or "ok")
+        ok = st.lower() == "ok" and db_st.lower() == "ok" and mod_st.lower() == "ok"
+        bridge.record_health(mode, ok=ok, status=st, database=db_st, models=mod_st, latency_ms=ms)
+        store.audit(actor, "check_health", f"{mode}: api={st} db={db_st} models={mod_st} ({ms}ms)")
+        return go(request, dest, f"SynovAI health ({mode}): API {st} · DB {db_st} · Models {mod_st} ({ms}ms).")
+
     # ------------------------------------------------------------ traffic monitor & kill switch
     def _traffic_payload(live_only: bool) -> dict:
         panel = store.get_settings()
         live_client = bridge.client_for("live")
+        active_client = bridge.client
         limiter = live_client.limiter if live_client else bridge.live_limiter
+        rl = (live_client.rate_limit_snapshot() if live_client
+              else active_client.rate_limit_snapshot() if active_client
+              else {"local_available": limiter.available(), "local_limit": limiter.per_minute,
+                    "remote_limit": None, "remote_remaining": None, "remote_reset_in": None, "remote_age_s": None})
         pause_reason = bridge.live_pause_reason()
         return {
             "stats": store.synovai_traffic_stats(live_only=live_only),
             "live_stats": store.synovai_traffic_stats(live_only=True),
             "calls_available": limiter.available(),
             "calls_per_min": limiter.per_minute,
+            "rate_limit": rl,
+            "synovai_health": bridge.health_snapshot("live" if bridge.mode == "live" else "mock"),
             "reserve": poller.RESERVE,
             "synovai_paused": panel["synovai_paused"] == "1",
             "poller_paused": panel["poller_paused"] == "1",
@@ -498,8 +534,16 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
             precheck = json.loads(sub["precheck"] or "{}")
         except ValueError:
             pass
+        exec_meta = {}
+        try:
+            exec_meta = json.loads(sub.get("execute_meta") or "{}")
+            if not isinstance(exec_meta, dict):
+                exec_meta = {}
+        except ValueError:
+            pass
+        found_jobs = request.session.pop(f"found_jobs_{sub_id}", None)
         return render(request, "admin/detail.html", sub=sub, svg=svg(sub), routes=explain.parse_result(sub.get("job_result")),
-                      turns=transcript_turns(sub["transcript"]),
+                      turns=transcript_turns(sub["transcript"]), exec_meta=exec_meta, found_jobs=found_jobs,
                       result=route_summary(sub.get("job_result")), same=same, msg=request.session.pop("flash", ""),
                       precheck=json.dumps(precheck, indent=2), audit=store.audit_entries(50, sub_id=sub_id),
                       warnings=[w for w in (sub["warnings"] or "").split("\n") if w],
@@ -547,6 +591,46 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
         poller.apply_job(store, sub, job)
         store.audit(actor, "refresh", f"job status {job.get('status')}", sub_id)
         return back(request, sub_id, f"Checked: SynovAI says {job.get('status')}.")
+
+    @app.post("/admin/submissions/{sub_id}/find-job")
+    async def find_job(request: Request, sub_id: int, csrf: str = Form("")):
+        """Query GET /jobs to locate unlinked SynovAI jobs for a submit_unknown submission."""
+        actor = admin_post(request, csrf)
+        sub = get_sub(sub_id)
+        if sub["status"] != "submit_unknown":
+            return back(request, sub_id, "Only submissions marked 'unclear whether it was sent' need job lookup.")
+        client = bridge.client_for(sub.get("run_mode"))
+        if client is None:
+            return back(request, sub_id, "No SynovAI key available to search for this job.")
+        if client.limiter.available() <= poller.RESERVE:
+            return back(request, sub_id, "SynovAI's shared limit is nearly used this minute. Try again shortly.")
+        try:
+            resp = await client.list_jobs(limit=50, max_wait=0, source="admin_find_job", actor=sub["sso_email"])
+        except SynovAIError as exc:
+            store.audit(actor, "find_job", f"error {exc.code}", sub_id)
+            if exc.code == "class_key_scope":
+                return back(request, sub_id,
+                            "SynovAI does not permit GET /jobs on this class key. "
+                            "Check the student's project in SynovAI and paste the job ID below.")
+            return back(request, sub_id, f"SynovAI job search failed: {exc.message}")
+        jobs = ((resp.get("data") or {}).get("jobs") or []) if isinstance(resp, dict) else []
+        linked = store.linked_job_ids()
+        unlinked = [
+            {
+                "job_id": j.get("job_id") or "",
+                "status": j.get("status") or "",
+                "created_at": (j.get("created_at") or "")[:19].replace("T", " "),
+            }
+            for j in jobs
+            if j.get("job_id") and j.get("job_id") not in linked
+        ][:10]
+        store.audit(actor, "find_job", f"{len(unlinked)} unlinked candidate(s)", sub_id)
+        if not unlinked:
+            return back(request, sub_id,
+                        "No unlinked SynovAI jobs were found. The request likely did not reach SynovAI; "
+                        "you can safely void this submission so the student can re-submit.")
+        request.session[f"found_jobs_{sub_id}"] = unlinked
+        return back(request, sub_id, f"Found {len(unlinked)} unlinked SynovAI job(s). Review timestamps below to link.")
 
     @app.post("/admin/submissions/{sub_id}/link-job")
     async def link_job(request: Request, sub_id: int, csrf: str = Form(""), job_id: str = Form("")):

@@ -15,6 +15,12 @@
 </div>
 
 {% if sub.error_text %}<div class="msg bad">{% if sub.error_code %}<code>{{ sub.error_code }}</code>: {% endif %}{{ sub.error_text }}</div>{% endif %}
+{% if exec_meta and exec_meta.desalted %}
+<div class="msg warn">
+  <strong>SynovAI stripped salt/counter-ion:</strong> {{ exec_meta.desalted.note }}
+  {% if exec_meta.desalted.submitted_smiles %}<br><span class="mono small">Parent SMILES run: {{ exec_meta.desalted.submitted_smiles }}</span>{% endif %}
+</div>
+{% endif %}
 {% for w in warnings %}<div class="msg warn">{{ w }}</div>{% endfor %}
 
 <div class="split-4-8">
@@ -43,7 +49,7 @@
         <tr><th>Name check</th><td>{% if sub.name_check == 'match' %}<span class="pill done">Name matches structure</span>{% else %}<span class="pill queued">{{ sub.name_check or 'n/a' }}</span>{% endif %}</td></tr>
         <tr><th>Run method</th><td>{{ tool_labels.get(sub.run_tool or 'predict_route', sub.run_tool or 'predict_route') }} (<code>{{ sub.run_tool or 'predict_route' }}</code>)</td></tr>
         {% if (sub.run_tool or 'predict_route') == 'super_sample' and sub.lengths %}
-        <tr><th>Lengths swept</th><td class="num">{{ sub.lengths.split(',') | join(', ') }} steps <span class="muted small">(bot: {{ sub.route_steps }})</span></td></tr>
+        <tr><th>Lengths swept</th><td class="num">{{ sub.lengths.split(',') | join(', ') }} steps <span class="muted small">(bot: {{ sub.route_steps }})</span>{% if exec_meta and exec_meta.grid_size %}<br><span class="mono small muted">{{ exec_meta.grid_size }} permutations{% if exec_meta.sweeping %} · {{ exec_meta.sweeping }}{% endif %}</span>{% endif %}</td></tr>
         {% else %}
         <tr><th>Route length</th><td class="num">{{ sub.route_steps }} steps</td></tr>
         {% endif %}
@@ -97,8 +103,35 @@
       </form>
       {% if sub.status == 'submit_unknown' %}
       <hr class="rule">
-      <h3>Link dropped SynovAI job</h3>
-      <p class="muted small">If the run exists in SynovAI, paste its job ID or task URL to track it. Otherwise void this row.</p>
+      <h3>Recover dropped SynovAI job</h3>
+      <p class="muted small">Search SynovAI for unlinked jobs from this class key, or paste a job ID / task URL manually. If nothing reached SynovAI, void this row.</p>
+      <form method="post" action="/admin/submissions/{{ sub.id }}/find-job" class="mb-3">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="secondary">Search SynovAI for unlinked jobs</button>
+      </form>
+      {% if found_jobs %}
+      <div class="scroll mb-3">
+        <table class="list">
+          <thead><tr><th>Job ID</th><th>Status</th><th>Created (UTC)</th><th></th></tr></thead>
+          <tbody>
+          {% for fj in found_jobs %}
+          <tr>
+            <td class="mono small">{{ fj.job_id }}</td>
+            <td><span class="pill {{ 'done' if fj.status == 'success' else ('failed' if fj.status == 'error' else 'running') }}">{{ fj.status }}</span></td>
+            <td class="mono small muted nowrap">{{ fj.created_at }}</td>
+            <td class="actions-cell">
+              <form method="post" action="/admin/submissions/{{ sub.id }}/link-job">
+                <input type="hidden" name="csrf" value="{{ csrf }}">
+                <input type="hidden" name="job_id" value="{{ fj.job_id }}">
+                <button class="btn-sm">Link</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
       <form method="post" action="/admin/submissions/{{ sub.id }}/link-job" class="inline">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input class="input-sm mono" type="text" name="job_id" placeholder="Job ID or task link" required>

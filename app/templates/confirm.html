@@ -49,7 +49,8 @@
         {% else %}
           <input type="hidden" name="class_project" value="{{ projects[0].id }}">
           <span class="field-label">Class project</span>
-          <p><strong>{{ projects[0].title }}</strong> · <span class="mono small muted">{{ projects[0].runs_left.get(run_tool, 0) }} {{ 'SuperSample' if run_tool == 'super_sample' else 'route' }} run(s) left</span></p>
+          <p><strong>{{ projects[0].title }}</strong> · <span class="mono small muted">{{ projects[0].runs_left.get(run_tool, 0) }} {{ 'SuperSample' if run_tool == 'super_sample' else 'route' }} run(s) left{% if projects[0].due_at %} · due {{ projects[0].due_at[:10] }}{% endif %}</span></p>
+          {% if projects[0].brief %}<p class="muted small mt-1">{{ projects[0].brief }}</p>{% endif %}
         {% endif %}
       </div>
 

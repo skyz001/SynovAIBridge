@@ -363,6 +363,7 @@ class Step:
     scalability: Optional[float]
     confidence: Optional[float]
     has_reference: bool
+    ref_count: int = 0
     flags: list[dict] = field(default_factory=list)
     is_final: bool = False
 
@@ -387,6 +388,10 @@ class Route:
     @property
     def flagged_steps(self) -> list[int]:
         return [s.number for s in self.steps if s.flags]
+
+    @property
+    def total_references(self) -> int:
+        return sum(s.ref_count for s in self.steps)
 
 
 def _num(v: Any) -> Optional[float]:
@@ -421,12 +426,22 @@ def build_route(tree: dict, index: int, is_best: bool) -> Route:
         md = node.get("reference_metadata") if isinstance(node.get("reference_metadata"), dict) else {}
         rxn = md.get("rxn_type")
         reagents, solvents = _strs(md.get("top_reagent")), _strs(md.get("top_solvent"))
+        raw_yield = _num(md.get("est_yield"))
+        est_yield = min(100.0, max(0.0, raw_yield)) if raw_yield is not None else None
+        ref_ids = md.get("internal_reference_index")
+        ref_strs = md.get("references")
+        if isinstance(ref_ids, list):
+            ref_count = len(ref_ids)
+        elif isinstance(ref_strs, list):
+            ref_count = len(ref_strs)
+        else:
+            ref_count = 0
         step = Step(number=len(steps) + 1, product=smiles, reactants=reactants,
                     rxn_type=str(rxn or ""), reaction=readable_rxn(rxn),
                     reagents=[chem_label(s) for s in reagents], solvents=[chem_label(s) for s in solvents],
-                    est_yield=_num(md.get("est_yield")), std_yield=_num(md.get("std_yield")),
+                    est_yield=est_yield, std_yield=_num(md.get("std_yield")),
                     scalability=_num(md.get("scalabilityindex")), confidence=_num(md.get("confidenceestimate")),
-                    has_reference=bool(md))
+                    has_reference=bool(md), ref_count=ref_count)
         step.flags = step_flags(step.rxn_type, reagents, solvents, smiles, [r["smiles"] for r in reactants])
         steps.append(step)
         return step.number
@@ -453,7 +468,7 @@ def parse_result(data: Any) -> dict:
 
     The best route (max_conf_idx) comes first; the rest keep SynovAI's order. Unknown shapes give no routes.
     """
-    empty = {"routes": [], "best": None, "total": 0, "flagged_routes": 0}
+    empty = {"routes": [], "best": None, "total": 0, "flagged_routes": 0, "compare_data": []}
     if isinstance(data, str):
         try:
             data = json.loads(data)
@@ -470,5 +485,23 @@ def parse_result(data: Any) -> dict:
     routes = [build_route(t, i, i == best_idx) for i, t in enumerate(trees)]
     routes = [r for r in routes if r.steps] or routes
     routes.sort(key=lambda r: (not r.is_best, r.index))
+    compare_data = [
+        {
+            "number": r.number,
+            "is_best": r.is_best,
+            "steps_count": len(r.steps),
+            "overall_yield": round(r.overall_yield, 1) if r.overall_yield is not None else None,
+            "confidence": round(r.average_confidence, 2) if r.average_confidence is not None else None,
+            "scalability": round(r.average_scalability, 2) if r.average_scalability is not None else None,
+            "no_ref": r.no_reference_count or 0,
+            "total_refs": r.total_references,
+            "flagged": bool(r.flags),
+            "flagged_steps": r.flagged_steps,
+            "flag_titles": list(dict.fromkeys(f["title"] for f in r.flags)),
+            "reactions": [s.reaction for s in r.steps],
+            "starting_materials": [{"smiles": s, "label": name_of(s) or formula_of(s) or s} for s in r.starting_materials],
+        }
+        for r in routes
+    ]
     return {"routes": routes, "best": routes[0] if routes else None, "total": len(routes),
-            "flagged_routes": sum(1 for r in routes if r.flags)}
+            "flagged_routes": sum(1 for r in routes if r.flags), "compare_data": compare_data}

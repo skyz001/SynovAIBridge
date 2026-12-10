@@ -196,17 +196,49 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
     @app.get("/submit", response_class=HTMLResponse)
     async def submit_page(request: Request):
         email = auth.require_email(request)
-        return render(request, "submit.html", errors=[], pasted="", subs=store.for_email(email))
+        panel = store.get_settings()
+        subs = store.for_email(email)
+        allowance = _allowance_view(bridge, subs, email, _run_tool(panel.get("run_tool")))
+        return render(request, "submit.html", errors=[], pasted="", subs=subs,
+                      allowance=allowance, msg=request.session.pop("flash", ""))
+
+    @app.post("/submit/allowance")
+    async def check_allowance(request: Request, csrf: str = Form("")):
+        email = auth.require_email(request)
+        auth.check_csrf(request, csrf)
+        mode = bridge.mode
+        client = bridge.client_for(mode)
+        if client is None:
+            request.session["flash"] = "SynovAI isn't connected right now."
+            return RedirectResponse("/submit", 303)
+        if client.limiter.available() <= poller.RESERVE:
+            request.session["flash"] = "SynovAI is busy right now. Try checking again in a moment."
+            return RedirectResponse("/submit", 303)
+        try:
+            pre = await client.get_projects(email, max_wait=0, source="student_allowance")
+        except SynovAIError as exc:
+            bridge.set_allowance(mode, email, {
+                "_error_code": exc.code,
+                "_error_text": STUDENT_HINTS.get(exc.code, exc.message),
+                "_checked_at": now_iso(),
+            })
+            return RedirectResponse("/submit", 303)
+        pre["_checked_at"] = now_iso()
+        bridge.set_allowance(mode, email, pre)
+        return RedirectResponse("/submit", 303)
 
     @app.post("/submit", response_class=HTMLResponse)
     async def submit(request: Request, block: str = Form(""), csrf: str = Form("")):
         email = auth.require_email(request)
         auth.check_csrf(request, csrf)
+        panel = store.get_settings()
+        tool = _run_tool(panel.get("run_tool"))
 
         def fail(errors, code=400):
-            return render(request, "submit.html", code, errors=errors, pasted=block, subs=store.for_email(email))
+            subs = store.for_email(email)
+            return render(request, "submit.html", code, errors=errors, pasted=block, subs=subs,
+                          allowance=_allowance_view(bridge, subs, email, tool), msg="")
 
-        panel = store.get_settings()
         if panel["submissions_open"] != "1":
             return fail([panel["closed_message"]], 409)
         try:
@@ -224,11 +256,17 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
             return fail(result.errors)
 
         mode = bridge.mode
-        tool = _run_tool(panel.get("run_tool"))
         try:
             pre = await bridge.client_for(mode).get_projects(email, source="submit_precheck")
         except SynovAIError as exc:
+            if exc.code == "student_not_enrolled":
+                bridge.set_allowance(mode, email, {
+                    "_error_code": exc.code,
+                    "_error_text": STUDENT_HINTS.get(exc.code, exc.message),
+                    "_checked_at": now_iso(),
+                })
             return fail([STUDENT_HINTS.get(exc.code, exc.message)])
+        bridge.set_allowance(mode, email, {**pre, "_checked_at": now_iso()})
         expected_group = store.get_student_group(email) or panel["current_group"]
         errors, warnings, projects = check_precheck(pre, expected_group, sub.route_steps,
                                                     panel["group_mismatch"], tool=tool)
@@ -271,12 +309,14 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
             # run counts on this page came from the other side, so start again.
             store.update(sub_id, status="cancelled")
             return render(request, "submit.html", 409, pasted=sub["raw_block"], subs=store.for_email(sub["sso_email"]),
+                          allowance=None, msg="",
                           errors=["The bridge switched between test mode and publish mode after you pasted "
                                   "this block. Nothing was sent. Press Check block again to continue."])
         tool = sub.get("run_tool") or "predict_route"
         if tool != _run_tool(panel.get("run_tool")):
             store.update(sub_id, status="cancelled")
             return render(request, "submit.html", 409, pasted=sub["raw_block"], subs=store.for_email(sub["sso_email"]),
+                          allowance=None, msg="",
                           errors=["The instructor changed the SynovAI run method after you pasted this block. "
                                   "Nothing was sent. Press Check my submission again to continue."])
         selected_lengths: list[int] = []
@@ -323,9 +363,12 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
             store.update(sub_id, status="refused", error_code=exc.code, error_text=msg, finished_at=now_iso())
             return RedirectResponse(f"/status/{sub_id}", 303)
 
+        exec_meta = {k: acc[k] for k in ("desalted", "grid_size", "sweeping", "schema_version") if acc.get(k) is not None}
         store.update(sub_id, status="queued" if acc.get("queue_position") else "running",
                      job_id=acc.get("job_id"), view_url=acc.get("view_url"), project_url=acc.get("project_url"),
-                     queue_position=acc.get("queue_position"), submitted_at=now_iso())
+                     queue_position=acc.get("queue_position"), submitted_at=now_iso(),
+                     execute_meta=json.dumps(exec_meta) if exec_meta else None)
+        bridge.clear_allowance(sub.get("run_mode") or "mock", sub["sso_email"])
         return RedirectResponse(f"/status/{sub_id}", 303)
 
     @app.post("/cancel/{sub_id}")
@@ -342,7 +385,9 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
             return RedirectResponse(f"/confirm/{sub_id}", 303)
         # This page only reads the database; the background poller talks to SynovAI.
         routes = explain.parse_result(sub.get("job_result")) if sub["status"] in ("done", "approved") else None
-        return render(request, "status.html", sub=sub, routes=routes, elapsed=elapsed_text(sub.get("submitted_at")))
+        exec_meta = _parse_json(sub.get("execute_meta"))
+        return render(request, "status.html", sub=sub, routes=routes, exec_meta=exec_meta,
+                      elapsed=elapsed_text(sub.get("submitted_at")))
 
     @app.get("/mol.svg")
     async def mol_image(request: Request, s: str = ""):
@@ -489,6 +534,69 @@ def _mol_svg_cached(smiles: str) -> Optional[str]:
 
 def _norm(s: str) -> str:
     return " ".join(s.lower().split())
+
+
+def _parse_json(raw: Optional[str]) -> dict:
+    if not raw:
+        return {}
+    try:
+        v = json.loads(raw)
+        return v if isinstance(v, dict) else {}
+    except ValueError:
+        return {}
+
+
+def _allowance_view(bridge: Bridge, subs: list[dict], email: str, tool: str) -> Optional[dict]:
+    """Build a display snapshot of the student's SynovAI allowance from cache or prior precheck (0 API calls)."""
+    mode = bridge.mode
+    data = bridge.get_allowance(mode, email)
+    source = "live_check"
+    if data is None:
+        # Fall back to the most recent precheck stored for this mode, if the student has not consumed a run since.
+        for s in subs:
+            if (s.get("run_mode") or "mock") == mode and s.get("precheck"):
+                if s.get("status") in ("draft", "cancelled", "refused"):
+                    parsed = _parse_json(s["precheck"])
+                    if parsed:
+                        data = parsed
+                        source = "recent_check"
+                break
+    if not data:
+        return None
+    if data.get("_error_code"):
+        return {
+            "ok": False,
+            "code": data["_error_code"],
+            "error": data.get("_error_text") or "Unable to verify SynovAI enrollment.",
+            "checked_at": data.get("_checked_at") or "",
+            "source": source,
+        }
+    projects = []
+    for p in data.get("projects") or []:
+        rl = p.get("runs_left") or {}
+        grp = p.get("group") or {}
+        projects.append({
+            "id": p.get("id") or "",
+            "title": p.get("title") or "Untitled project",
+            "brief": p.get("brief") or "",
+            "due_at": (p.get("due_at") or "")[:10],
+            "group_name": grp.get("name") or "",
+            "locked": bool(grp.get("locked")),
+            "runs_left_active": rl.get(tool),
+            "runs_left_ss": rl.get("super_sample"),
+            "runs_left_pr": rl.get("predict_route"),
+        })
+    return {
+        "ok": True,
+        "class_name": (data.get("class") or {}).get("name") or "",
+        "allowed_lengths": data.get("allowed_lengths") or [],
+        "run_types": data.get("run_types") or [],
+        "closes_at": (data.get("closes_at") or "")[:10],
+        "projects": projects,
+        "active_tool": tool,
+        "checked_at": data.get("_checked_at") or "",
+        "source": source,
+    }
 
 
 def get_app() -> FastAPI:

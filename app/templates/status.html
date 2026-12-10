@@ -27,6 +27,12 @@
 <div class="msg warn">This was a simulated run from test mode. It didn't reach SynovAI and didn't use a run.</div>
 {% endif %}
 {% if sub.error_text %}<div class="msg bad">{{ sub.error_text }}</div>{% endif %}
+{% if exec_meta and exec_meta.desalted %}
+<div class="msg warn">
+  <strong>Counter-ion stripped before running:</strong> {{ exec_meta.desalted.note }}
+  {% if exec_meta.desalted.submitted_smiles %}<br><span class="mono small">Parent SMILES run: {{ exec_meta.desalted.submitted_smiles }}</span>{% endif %}
+</div>
+{% endif %}
 {% if sub.status == 'done' %}<div class="msg ok">The route is ready. Your instructor reviews it in SynovAI; this page shows "Approved" once they approve your group's route.</div>{% endif %}
 {% if sub.status == 'approved' %}<div class="msg ok">Your group's route was approved by your instructor.</div>{% endif %}
 
@@ -41,7 +47,7 @@
       <tr><th>SMILES</th><td><span class="mono">{{ smi }}</span><br><span class="smiles-tools"><button type="button" class="smbtn" data-copy="{{ smi }}" onclick="copySmiles(this)">Copy SMILES</button><a class="smbtn" href="{{ smi | molview_url }}" target="_blank" rel="noopener">Open in MolView</a></span></td></tr>
       <tr><th>Run method</th><td>{{ tool_labels.get(sub.run_tool or 'predict_route', sub.run_tool or 'predict_route') }}</td></tr>
       {% if (sub.run_tool or 'predict_route') == 'super_sample' and sub.lengths %}
-      <tr><th>Lengths swept</th><td class="num">{{ sub.lengths.split(',') | join(', ') }} steps</td></tr>
+      <tr><th>Lengths swept</th><td class="num">{{ sub.lengths.split(',') | join(', ') }} steps{% if exec_meta and exec_meta.grid_size %}<br><span class="mono small muted">{{ exec_meta.grid_size }} permutations{% if exec_meta.sweeping %} · {{ exec_meta.sweeping }}{% endif %}</span>{% endif %}</td></tr>
       {% else %}
       <tr><th>Route length</th><td class="num">{{ sub.route_steps }} steps</td></tr>
       {% endif %}

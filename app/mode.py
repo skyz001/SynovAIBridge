@@ -47,6 +47,10 @@ class Bridge:
         # One limiter for SynovAI across key changes: the 60/min limit belongs to the class.
         self._live_limiter = RateLimiter(settings.synovai_calls_per_min)
         self._retired: list[SynovAIClient] = []
+        # Last GET /health snapshot per mode ("mock" | "live"); updated on explicit check.
+        self._health_cache: dict[str, dict] = {}
+        # Short TTL cache of GET /class/projects snapshots per (mode, email) for student allowance cards.
+        self._allowance_cache: dict[tuple[str, str], dict] = {}
         secret = settings.key_encryption_key or (
             settings.session_secret if settings.session_secret not in ("", "change-me") else "")
         self.box = SecretBox(secret) if secret else None
@@ -158,6 +162,52 @@ class Bridge:
     @property
     def live_limiter(self) -> RateLimiter:
         return self._live_limiter
+
+    # ------------------------------------------------------------ health & allowance cache
+    def record_health(self, mode: str, *, ok: bool, status: str = "", database: str = "",
+                      models: str = "", error: str = "", latency_ms: int = 0) -> dict:
+        snap = {
+            "mode": mode,
+            "ok": bool(ok),
+            "status": status or ("ok" if ok else "error"),
+            "database": database or ("ok" if ok else "unknown"),
+            "models": models or ("ok" if ok else "unknown"),
+            "error": error,
+            "latency_ms": int(latency_ms),
+            "checked_at": now_iso(),
+            "checked_ts": time.time(),
+        }
+        self._health_cache[mode] = snap
+        return snap
+
+    def health_snapshot(self, mode: Optional[str] = None) -> Optional[dict]:
+        m = mode or self.mode
+        snap = self._health_cache.get(m)
+        if not snap:
+            return None
+        out = dict(snap)
+        secs = max(0, int(time.time() - snap["checked_ts"]))
+        if secs < 60:
+            out["age"] = f"{secs}s ago"
+        elif secs < 3600:
+            out["age"] = f"{secs // 60}m ago"
+        else:
+            out["age"] = f"{secs // 3600}h ago"
+        return out
+
+    def get_allowance(self, mode: str, email: str, *, max_age: float = 120.0) -> Optional[dict]:
+        entry = self._allowance_cache.get((mode, email.lower()))
+        if not entry:
+            return None
+        if time.time() - entry["ts"] > max_age:
+            return None
+        return entry["data"]
+
+    def set_allowance(self, mode: str, email: str, data: dict) -> None:
+        self._allowance_cache[(mode, email.lower())] = {"ts": time.time(), "data": data}
+
+    def clear_allowance(self, mode: str, email: str) -> None:
+        self._allowance_cache.pop((mode, email.lower()), None)
 
     async def aclose(self) -> None:
         for c in [*self._clients.values(), *self._retired]:

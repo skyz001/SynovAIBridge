@@ -107,6 +107,7 @@ MIGRATIONS = {
     "run_mode": "TEXT",           # mock | live: the bridge's mode when the block was pasted (NULL = mock)
     "run_tool": "TEXT",           # super_sample | predict_route: SynovAI tool when pasted (NULL = predict_route)
     "lengths": "TEXT",            # comma-separated route lengths swept by super_sample
+    "execute_meta": "TEXT",       # JSON metadata from POST /execute (desalted, grid_size, sweeping, schema_version)
 }
 
 DEFAULT_SETTINGS = {
@@ -460,3 +461,7 @@ class Store:
             GROUP BY e.email
             ORDER BY e.email""").fetchall()
         return [dict(r) for r in rows]
+
+    def linked_job_ids(self) -> set[str]:
+        rows = self._exec("SELECT job_id FROM submissions WHERE job_id IS NOT NULL AND job_id != ''").fetchall()
+        return {r["job_id"] for r in rows}

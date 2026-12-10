@@ -30,7 +30,8 @@
       <tr><th>Solvents</th><td>{% for c in st.solvents %}{{ chem(c) }}{% if not loop.last %}, {% endif %}{% else %}<span class="muted">none listed</span>{% endfor %}</td></tr>
       <tr><th>Expected yield</th><td class="num">{% if st.est_yield is not none %}{{ num(st.est_yield) }}%{% if st.std_yield is not none %} ± {{ num(st.std_yield) }}%{% endif %}{% else %}<span class="muted">not given</span>{% endif %}</td></tr>
       <tr><th>Confidence / scalability</th><td class="num">{{ num(st.confidence, 1) }}/10 · {{ num(st.scalability, 1) }}/10</td></tr>
-      {% if not st.has_reference %}<tr><th>Precedent</th><td class="muted">SynovAI gave no literature data for this step.</td></tr>{% endif %}
+      {% if st.ref_count %}<tr><th>Literature precedents</th><td class="num">{{ st.ref_count }} precedent{{ '' if st.ref_count == 1 else 's' }}</td></tr>
+      {% elif not st.has_reference %}<tr><th>Precedent</th><td class="muted">SynovAI gave no literature data for this step.</td></tr>{% endif %}
     </table>
     {% for f in st.flags %}
     <div class="msg warn rflag"><strong>HAZARD // {{ f.title }}.</strong> {{ f.detail }} <em>Dr. Baker will review this step.</em></div>
@@ -40,17 +41,96 @@
 {% endmacro %}
 
 {% if routes and routes.routes %}
-<section class="panel routes">
+<section class="panel routes" id="routes-explorer">
   <div class="panel-head">
     <h2>Routes from SynovAI</h2>
-    <span class="mono small muted">{{ routes.total }} ROUTE{{ '' if routes.total == 1 else 'S' }}</span>
+    <span class="mono small muted" id="routes-count-badge">{{ routes.total }} ROUTE{{ '' if routes.total == 1 else 'S' }}</span>
   </div>
-  <p class="muted small">Top pick shown first{% if routes.total > 1 %}; expand additional routes below to compare{% endif %}. Hover a reagent for SMILES. Route numbers match SynovAI.</p>
+  <p class="muted small">Top pick shown first{% if routes.total > 1 %}; sort, filter, or check any two routes to compare side-by-side{% endif %}. Hover a reagent for SMILES. Route numbers match SynovAI.</p>
   {% if routes.flagged_routes %}
   <div class="msg warn">{{ routes.flagged_routes }} of {{ routes.total }} route{{ '' if routes.total == 1 else 's' }} include a step flagged against teaching-lab rules. They remain visible for review so Dr. Baker can suggest a safer alternative.</div>
   {% endif %}
+
+  {% if routes.total > 1 %}
+  <div class="route-toolbar">
+    <div class="inline">
+      <label class="field-label inline-label" for="route-sort">Sort</label>
+      <select id="route-sort" class="route-sort-select" onchange="applyRouteControls()">
+        <option value="order">SynovAI order</option>
+        <option value="conf">Highest confidence</option>
+        <option value="yield">Highest overall yield</option>
+        <option value="steps">Fewest steps</option>
+        <option value="scal">Highest scalability</option>
+      </select>
+    </div>
+    <div class="inline">
+      {% if routes.flagged_routes %}
+      <label class="check-row small"><input type="checkbox" id="route-hide-flagged" onchange="applyRouteControls()"> Hide flagged ({{ routes.flagged_routes }})</label>
+      {% endif %}
+      <button type="button" class="btn-sm" id="route-expand-btn" onclick="toggleAllRoutes()">Expand all</button>
+    </div>
+  </div>
+
+  <div class="scroll route-matrix-wrap">
+    <table class="list route-matrix" id="route-matrix">
+      <thead>
+        <tr>
+          <th class="nowrap" title="Select any 2 routes to compare side-by-side">Cmp</th>
+          <th>Route</th>
+          <th class="num">Steps</th>
+          <th class="num">Overall yield</th>
+          <th class="num">Confidence</th>
+          <th class="num">Scalability</th>
+          <th class="num">Refs</th>
+          <th>Safety</th>
+        </tr>
+      </thead>
+      <tbody id="route-matrix-body">
+      {% for r in routes.routes %}
+      <tr data-route-num="{{ r.number }}"
+          data-order="{{ loop.index0 }}"
+          data-steps="{{ r.steps | length }}"
+          data-yield="{{ '%.4f'|format(r.overall_yield) if r.overall_yield is not none else '-1' }}"
+          data-conf="{{ '%.4f'|format(r.average_confidence) if r.average_confidence is not none else '-1' }}"
+          data-scal="{{ '%.4f'|format(r.average_scalability) if r.average_scalability is not none else '-1' }}"
+          data-flagged="{{ '1' if r.flags else '0' }}"
+          {% if r.flags %}class="row-flagged"{% endif %}>
+        <td class="nowrap"><input type="checkbox" class="route-cmp-cb" value="{{ r.number }}" aria-label="Compare Route {{ r.number }}" onchange="onRouteCmpChange(this)"></td>
+        <td class="nowrap">
+          <button type="button" class="link-btn" onclick="jumpToRoute({{ r.number }})">Route {{ r.number }}</button>
+          {% if r.is_best %}<span class="pill done">Top pick</span>{% endif %}
+        </td>
+        <td class="num">{{ r.steps | length }}</td>
+        <td class="num">{% if r.overall_yield is not none %}~{{ num(r.overall_yield) }}%{% else %}—{% endif %}</td>
+        <td class="num">{% if r.average_confidence is not none %}{{ num(r.average_confidence, 1) }}/10{% else %}—{% endif %}</td>
+        <td class="num">{% if r.average_scalability is not none %}{{ num(r.average_scalability, 1) }}/10{% else %}—{% endif %}</td>
+        <td class="num">{% if r.total_references %}{{ r.total_references }}{% elif r.no_reference_count %}<span class="muted small">{{ r.no_reference_count }} none</span>{% else %}—{% endif %}</td>
+        <td>{% if r.flags %}<span class="pill queued">Step{{ '' if r.flagged_steps | length == 1 else 's' }} {{ r.flagged_steps | join(', ') }}</span>{% else %}<span class="pill done">Clear</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="compare-panel" id="route-compare-panel" hidden>
+    <div class="panel-head">
+      <h3 id="route-compare-title">Route comparison</h3>
+      <button type="button" class="btn-sm" onclick="clearRouteCompare()">Close comparison</button>
+    </div>
+    <div id="route-compare-body"></div>
+  </div>
+  {% endif %}
+
+  <div id="route-cards">
   {% for r in routes.routes %}
-  <details class="route" {% if loop.first %}open{% endif %}>
+  <details class="route" id="route-card-{{ r.number }}" {% if loop.first %}open{% endif %}
+           data-route-num="{{ r.number }}"
+           data-order="{{ loop.index0 }}"
+           data-steps="{{ r.steps | length }}"
+           data-yield="{{ '%.4f'|format(r.overall_yield) if r.overall_yield is not none else '-1' }}"
+           data-conf="{{ '%.4f'|format(r.average_confidence) if r.average_confidence is not none else '-1' }}"
+           data-scal="{{ '%.4f'|format(r.average_scalability) if r.average_scalability is not none else '-1' }}"
+           data-flagged="{{ '1' if r.flags else '0' }}">
     <summary>
       <span>Route {{ r.number }}</span>
       {% if r.is_best %}<span class="pill done">SynovAI's top pick</span>{% endif %}
@@ -60,5 +140,210 @@
     {{ route_body(r) }}
   </details>
   {% endfor %}
+  </div>
+  <p id="route-empty-note" class="muted small mt-3" hidden>All routes are currently hidden by the "Hide flagged" filter.</p>
+
+  {% if routes.total > 1 %}
+  <script type="application/json" id="route-compare-data">{{ routes.compare_data | tojson }}</script>
+  <script>
+  (function(){
+    var rawEl = document.getElementById("route-compare-data");
+    var routeData = {};
+    try {
+      JSON.parse(rawEl ? rawEl.textContent : "[]").forEach(function(r){ routeData[String(r.number)] = r; });
+    } catch(e) {}
+    var cmpOrder = [];
+
+    function metricVal(el, key){
+      var v = parseFloat(el.dataset[key]);
+      return isNaN(v) ? -1 : v;
+    }
+    function cmpItems(a, b, mode){
+      if(mode === "conf") return metricVal(b, "conf") - metricVal(a, "conf") || metricVal(a, "order") - metricVal(b, "order");
+      if(mode === "yield") return metricVal(b, "yield") - metricVal(a, "yield") || metricVal(a, "order") - metricVal(b, "order");
+      if(mode === "steps") return metricVal(a, "steps") - metricVal(b, "steps") || metricVal(b, "conf") - metricVal(a, "conf");
+      if(mode === "scal") return metricVal(b, "scal") - metricVal(a, "scal") || metricVal(a, "order") - metricVal(b, "order");
+      return metricVal(a, "order") - metricVal(b, "order");
+    }
+
+    window.applyRouteControls = function(){
+      var sortEl = document.getElementById("route-sort");
+      var hideEl = document.getElementById("route-hide-flagged");
+      var mode = sortEl ? sortEl.value : "order";
+      var hideFlagged = !!(hideEl && hideEl.checked);
+
+      var tbody = document.getElementById("route-matrix-body");
+      var cards = document.getElementById("route-cards");
+      var visible = 0;
+      if(tbody){
+        var rows = Array.prototype.slice.call(tbody.querySelectorAll("tr"));
+        rows.sort(function(a, b){ return cmpItems(a, b, mode); });
+        rows.forEach(function(tr){
+          var hide = hideFlagged && tr.dataset.flagged === "1";
+          tr.hidden = hide;
+          if(!hide) visible++;
+          tbody.appendChild(tr);
+        });
+      }
+      if(cards){
+        var dets = Array.prototype.slice.call(cards.querySelectorAll("details.route"));
+        dets.sort(function(a, b){ return cmpItems(a, b, mode); });
+        dets.forEach(function(d){
+          d.hidden = hideFlagged && d.dataset.flagged === "1";
+          cards.appendChild(d);
+        });
+      }
+      var badge = document.getElementById("routes-count-badge");
+      if(badge){
+        var total = Object.keys(routeData).length;
+        badge.textContent = hideFlagged ? (visible + " OF " + total + " ROUTES") : (total + " ROUTES");
+      }
+      var emptyNote = document.getElementById("route-empty-note");
+      if(emptyNote) emptyNote.hidden = visible > 0;
+    };
+
+    window.toggleAllRoutes = function(){
+      var cards = document.querySelectorAll("#route-cards details.route:not([hidden])");
+      var btn = document.getElementById("route-expand-btn");
+      var allOpen = Array.prototype.every.call(cards, function(d){ return d.open; });
+      cards.forEach(function(d){ d.open = !allOpen; });
+      if(btn) btn.textContent = allOpen ? "Expand all" : "Collapse all";
+    };
+
+    window.jumpToRoute = function(num){
+      var d = document.getElementById("route-card-" + num);
+      if(!d) return;
+      d.hidden = false;
+      d.open = true;
+      d.scrollIntoView({behavior: "smooth", block: "start"});
+    };
+
+    function mkEl(tag, cls, txt){
+      var el = document.createElement(tag);
+      if(cls) el.className = cls;
+      if(txt !== undefined && txt !== null) el.textContent = txt;
+      return el;
+    }
+
+    function molMini(sm){
+      var fig = mkEl("figure", "cmp-mol");
+      var img = document.createElement("img");
+      img.src = "/mol.svg?s=" + encodeURIComponent(sm.smiles);
+      img.alt = sm.label;
+      img.title = sm.smiles;
+      img.loading = "lazy";
+      img.width = 132;
+      img.height = 96;
+      fig.appendChild(img);
+      fig.appendChild(mkEl("figcaption", "", sm.label));
+      return fig;
+    }
+
+    function renderCompare(){
+      var panel = document.getElementById("route-compare-panel");
+      var body = document.getElementById("route-compare-body");
+      var title = document.getElementById("route-compare-title");
+      if(!panel || !body) return;
+      if(cmpOrder.length < 2){
+        panel.hidden = true;
+        body.innerHTML = "";
+        return;
+      }
+      var a = routeData[cmpOrder[0]], b = routeData[cmpOrder[1]];
+      if(!a || !b){ panel.hidden = true; return; }
+      title.textContent = "Comparing Route " + a.number + " vs. Route " + b.number;
+      body.innerHTML = "";
+
+      var tbl = mkEl("table", "list cmp-table");
+      var thead = document.createElement("thead");
+      var hr = document.createElement("tr");
+      hr.appendChild(mkEl("th", "", "Metric"));
+      hr.appendChild(mkEl("th", "", "Route " + a.number + (a.is_best ? " (Top pick)" : "")));
+      hr.appendChild(mkEl("th", "", "Route " + b.number + (b.is_best ? " (Top pick)" : "")));
+      thead.appendChild(hr);
+      tbl.appendChild(thead);
+
+      var tb = document.createElement("tbody");
+      function addRow(label, va, vb, fmt, higherBetter){
+        var tr = document.createElement("tr");
+        tr.appendChild(mkEl("th", "", label));
+        var ta = fmt(va), tbv = fmt(vb);
+        var winA = false, winB = false;
+        if(va !== null && vb !== null && va !== vb && higherBetter !== null){
+          winA = higherBetter ? (va > vb) : (va < vb);
+          winB = higherBetter ? (vb > va) : (vb < va);
+        }
+        tr.appendChild(mkEl("td", "num" + (winA ? " cmp-win" : ""), ta));
+        tr.appendChild(mkEl("td", "num" + (winB ? " cmp-win" : ""), tbv));
+        tb.appendChild(tr);
+      }
+      addRow("Steps", a.steps_count, b.steps_count, function(v){ return v + " step" + (v === 1 ? "" : "s"); }, false);
+      addRow("Est. overall yield", a.overall_yield, b.overall_yield, function(v){ return v === null ? "—" : ("~" + Math.round(v) + "%"); }, true);
+      addRow("Avg. confidence", a.confidence, b.confidence, function(v){ return v === null ? "—" : (v.toFixed(1) + "/10"); }, true);
+      addRow("Avg. scalability", a.scalability, b.scalability, function(v){ return v === null ? "—" : (v.toFixed(1) + "/10"); }, true);
+      addRow("Literature refs", a.total_refs, b.total_refs, function(v){ return v ? String(v) : "—"; }, true);
+      addRow("Lab-rule flags", a.flag_titles.length, b.flag_titles.length, function(v){ return v ? (v + " flag" + (v === 1 ? "" : "s")) : "Clear"; }, false);
+
+      var seqTr = document.createElement("tr");
+      seqTr.appendChild(mkEl("th", "", "Reaction sequence"));
+      seqTr.appendChild(mkEl("td", "small", a.reactions.join(" → ")));
+      seqTr.appendChild(mkEl("td", "small", b.reactions.join(" → ")));
+      tb.appendChild(seqTr);
+      tbl.appendChild(tb);
+      body.appendChild(tbl);
+
+      // Starting materials overlap
+      var bSet = {};
+      b.starting_materials.forEach(function(m){ bSet[m.smiles] = true; });
+      var aSet = {};
+      a.starting_materials.forEach(function(m){ aSet[m.smiles] = true; });
+      var shared = a.starting_materials.filter(function(m){ return bSet[m.smiles]; });
+      var onlyA = a.starting_materials.filter(function(m){ return !bSet[m.smiles]; });
+      var onlyB = b.starting_materials.filter(function(m){ return !aSet[m.smiles]; });
+
+      var smWrap = mkEl("div", "cmp-sm-wrap");
+      function addSmGroup(heading, items){
+        var sec = mkEl("div", "cmp-sm-group");
+        sec.appendChild(mkEl("p", "field-label", heading + " (" + items.length + ")"));
+        if(!items.length){
+          sec.appendChild(mkEl("p", "muted small", "None"));
+        } else {
+          var row = mkEl("div", "cmp-molrow");
+          items.forEach(function(m){ row.appendChild(molMini(m)); });
+          sec.appendChild(row);
+        }
+        smWrap.appendChild(sec);
+      }
+      addSmGroup("Shared starting materials", shared);
+      addSmGroup("Only in Route " + a.number, onlyA);
+      addSmGroup("Only in Route " + b.number, onlyB);
+      body.appendChild(smWrap);
+
+      panel.hidden = false;
+    }
+
+    window.onRouteCmpChange = function(cb){
+      var val = cb.value;
+      if(cb.checked){
+        if(cmpOrder.indexOf(val) < 0) cmpOrder.push(val);
+        while(cmpOrder.length > 2){
+          var dropped = cmpOrder.shift();
+          var oldCb = document.querySelector('.route-cmp-cb[value="' + dropped + '"]');
+          if(oldCb) oldCb.checked = false;
+        }
+      } else {
+        cmpOrder = cmpOrder.filter(function(x){ return x !== val; });
+      }
+      renderCompare();
+    };
+
+    window.clearRouteCompare = function(){
+      cmpOrder = [];
+      document.querySelectorAll(".route-cmp-cb").forEach(function(cb){ cb.checked = false; });
+      renderCompare();
+    };
+  })();
+  </script>
+  {% endif %}
 </section>
 {% endif %}

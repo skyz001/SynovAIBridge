@@ -91,6 +91,31 @@
   <div>
     <section class="panel">
       <div class="panel-head">
+        <h2>SynovAI engine health</h2>
+        <form method="post" action="/admin/synovai-health">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="next_url" value="/admin/traffic">
+          <button class="btn-sm">Check health</button>
+        </form>
+      </div>
+      <div id="health-box">
+      {% if t.synovai_health %}
+        {% set h = t.synovai_health %}
+        <div class="health-grid">
+          <div class="health-item"><span class="mono small muted">API</span><span class="pill {{ 'done' if h.status == 'ok' else 'failed' }}">{{ h.status | upper }}</span></div>
+          <div class="health-item"><span class="mono small muted">DATABASE</span><span class="pill {{ 'done' if h.database == 'ok' else 'failed' }}">{{ h.database | upper }}</span></div>
+          <div class="health-item"><span class="mono small muted">MODELS</span><span class="pill {{ 'done' if h.models == 'ok' else 'failed' }}">{{ h.models | upper }}</span></div>
+        </div>
+        {% if h.error %}<p class="status-closed small mt-2">{{ h.error }}</p>{% endif %}
+        <p class="mono small muted mt-2">Checked {{ h.age }} · {{ h.latency_ms }}ms ({{ h.mode }})</p>
+      {% else %}
+        <p class="muted small">Click <em>Check health</em> to ping SynovAI's <code>GET /health</code> endpoint (API, database, and model server status).</p>
+      {% endif %}
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
         <h2>24h breakdown by source</h2>
         <span class="mono small muted">{{ scope | upper }}</span>
       </div>
@@ -103,7 +128,8 @@
         {% endfor %}
         </tbody>
       </table>
-      <p class="muted small mt-3">Rate budget: <span class="num" id="m-budget">{{ t.calls_available }} / {{ t.calls_per_min }}</span> calls available this minute (poller reserve {{ t.reserve }}).</p>
+      <p class="muted small mt-3">Local budget: <span class="num" id="m-budget">{{ t.calls_available }} / {{ t.calls_per_min }}</span> calls/min (poller reserve {{ t.reserve }}).</p>
+      <p class="mono small muted mt-1" id="m-remote-rl">{% if t.rate_limit and t.rate_limit.remote_limit is not none %}SynovAI headers: {{ t.rate_limit.remote_remaining }} / {{ t.rate_limit.remote_limit }} remaining{% if t.rate_limit.remote_reset_in %} · resets in {{ t.rate_limit.remote_reset_in }}s{% endif %}{% else %}SynovAI headers: awaiting first response{% endif %}</p>
     </section>
 
     <section class="panel">
@@ -182,6 +208,14 @@ function refreshTraffic(){
       document.getElementById("m-err").textContent = d.live_stats.errors_24h;
       document.getElementById("cell-err").className = d.live_stats.errors_24h ? "telemetry-cell has-alert" : "telemetry-cell";
       document.getElementById("m-budget").textContent = d.calls_available + " / " + d.calls_per_min;
+      var rlEl = document.getElementById("m-remote-rl");
+      if(rlEl && d.rate_limit){
+        if(d.rate_limit.remote_limit !== null && d.rate_limit.remote_limit !== undefined){
+          var txt = "SynovAI headers: " + d.rate_limit.remote_remaining + " / " + d.rate_limit.remote_limit + " remaining";
+          if(d.rate_limit.remote_reset_in) txt += " · resets in " + d.rate_limit.remote_reset_in + "s";
+          rlEl.textContent = txt;
+        }
+      }
       document.getElementById("m-rows").textContent = d.recent.length;
 
       var sb = document.getElementById("source-body");

@@ -13,6 +13,50 @@
 <div class="msg warn"><strong>Submissions are paused.</strong> {{ panel.closed_message }}</div>
 {% endif %}
 
+{% if msg %}<div class="msg ok">{{ msg }}</div>{% endif %}
+
+<section class="panel allowance-card">
+  <div class="allowance-head">
+    <div>
+      <p class="eyebrow eyebrow-tight">SYNOVAI CLASS ALLOWANCE</p>
+      {% if allowance and allowance.ok %}
+        <div class="inline mt-1">
+          <span class="pill done">Enrolled</span>
+          {% if allowance.class_name %}<strong class="small">{{ allowance.class_name }}</strong>{% endif %}
+          {% if allowance.allowed_lengths %}<span class="mono small muted">Allowed lengths: {{ allowance.allowed_lengths | join(', ') }} steps</span>{% endif %}
+        </div>
+      {% elif allowance and not allowance.ok %}
+        <div class="inline mt-1">
+          <span class="pill failed">{{ 'Not enrolled' if allowance.code == 'student_not_enrolled' else 'Unavailable' }}</span>
+          <span class="small">{{ allowance.error }}</span>
+        </div>
+      {% else %}
+        <p class="muted small mt-1">Check your SynovAI enrollment, remaining runs, and class project brief before pasting your block.</p>
+      {% endif %}
+    </div>
+    <form method="post" action="/submit/allowance">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="btn-sm" type="submit">{{ 'Refresh allowance' if allowance else 'Check my SynovAI allowance' }}</button>
+    </form>
+  </div>
+  {% if allowance and allowance.ok and allowance.projects %}
+  <div class="allowance-projects">
+    {% for p in allowance.projects %}
+    <div class="allowance-proj">
+      <div class="inline space-between">
+        <strong>{{ p.title }}</strong>
+        <div class="inline">
+          {% if p.locked %}<span class="pill done">Route approved (locked)</span>{% else %}<span class="pill">{{ p.runs_left_active if p.runs_left_active is not none else 0 }} {{ 'SuperSample' if allowance.active_tool == 'super_sample' else 'route' }} run{{ '' if p.runs_left_active == 1 else 's' }} left</span>{% endif %}
+          {% if p.due_at %}<span class="mono small muted">Due {{ p.due_at }}</span>{% endif %}
+        </div>
+      </div>
+      {% if p.brief %}<p class="muted small mt-1">{{ p.brief }}</p>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+
 <div class="split-7-5">
   <section class="panel">
     <div class="panel-head">
