@@ -473,6 +473,10 @@ code {
   color: var(--ink-inverse-muted);
 }
 
+[hidden] {
+  display: none !important;
+}
+
 .mt-1 { margin-top: var(--space-1); }
 .mt-2 { margin-top: var(--space-2); }
 .mt-3 { margin-top: var(--space-3); }
