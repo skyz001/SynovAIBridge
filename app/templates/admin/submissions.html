@@ -23,11 +23,13 @@
         <optgroup label="Exact status">{% for k, t in labels.items() %}<option value="{{ k }}" {% if f.status == k %}selected{% endif %}>{{ t }}</option>{% endfor %}</optgroup>
       </select>
     </div>
+    {% if groups|length > 1 or f.group %}
     <div>
       <label class="field-label" for="sub-group">Group</label>
       <select id="sub-group" name="group"><option value="">All groups</option>
         {% for g in groups %}<option {% if f.group == g %}selected{% endif %}>{{ g }}</option>{% endfor %}</select>
     </div>
+    {% endif %}
     <label class="check-row"><input type="checkbox" name="flagged" value="1" {% if f.flagged == '1' %}checked{% endif %}> Flagged only</label>
     <label class="check-row"><input type="checkbox" name="hide_test" value="1" {% if f.hide_test == '1' %}checked{% endif %}> Hide test runs</label>
     {% if f.student %}<input type="hidden" name="student" value="{{ f.student }}">{% endif %}

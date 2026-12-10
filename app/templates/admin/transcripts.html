@@ -21,11 +21,13 @@
       <label class="field-label" for="tr-q">Search</label>
       <input id="tr-q" type="search" name="q" value="{{ f.q }}" placeholder="email, molecule, #id">
     </div>
+    {% if groups|length > 1 or f.group %}
     <div>
       <label class="field-label" for="tr-group">Group</label>
       <select id="tr-group" name="group"><option value="">All groups</option>
         {% for g in groups %}<option {% if f.group == g %}selected{% endif %}>{{ g }}</option>{% endfor %}</select>
     </div>
+    {% endif %}
     <label class="check-row"><input type="checkbox" name="flagged" value="1" {% if f.flagged == '1' %}checked{% endif %}> Flagged only</label>
     <label class="check-row"><input type="checkbox" name="hide_test" value="1" {% if f.hide_test == '1' %}checked{% endif %}> Hide test runs</label>
     <label class="check-row"><input type="checkbox" id="anon-toggle" name="anon" value="1" {% if f.anon == '1' %}checked{% endif %} onchange="syncAnonLinks()"> <strong>Anonymize exports</strong> <span class="muted small">(conference / pilot)</span></label>
@@ -48,15 +50,14 @@
   <div class="scroll">
     <table class="list">
       <thead>
-        <tr><th>#</th><th>Student</th><th>Group</th><th>Molecule</th><th>Status</th><th>Turns</th><th>Date</th><th>Export</th></tr>
+        <tr><th>#</th><th>Student</th><th>Molecule</th><th>Status</th><th>Turns</th><th>Date</th><th>Export</th></tr>
       </thead>
       <tbody>
       {% for item in rows %}
       {% set s = item.sub %}
       <tr>
-        <td class="num nowrap"><a href="/admin/submissions/{{ s.id }}">{{ s.id }}</a>{% if s.flagged %} <span class="flag" title="{{ s.admin_note or 'Flagged for follow-up' }}">⚑</span>{% endif %}</td>
+        <td class="num nowrap"><a href="/admin/submissions/{{ s.id }}">{{ s.id }}</a></td>
         <td><a href="/admin/submissions?student={{ s.sso_email | urlencode }}">{{ s.sso_email }}</a></td>
-        <td class="nowrap">{{ group_of(s) }}</td>
         <td><a href="/admin/submissions/{{ s.id }}">{{ s.molecule_name }}</a>{% if s.flagged %} <span class="pill failed" title="{{ s.admin_note or 'Flagged for follow-up' }}">⚑ Flagged</span>{% endif %}{% if mode == 'live' and (s.run_mode or 'mock') == 'mock' %} <span class="pill" title="Made in test mode">test</span>{% endif %}</td>
         <td><span class="pill {{ s.status }}">{{ labels[s.status] }}</span></td>
         <td class="num">{{ item.turns }}</td>
@@ -67,7 +68,7 @@
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="8" class="muted">No student transcripts match.</td></tr>
+      <tr><td colspan="7" class="muted">No student transcripts match.</td></tr>
       {% endfor %}
       </tbody>
     </table>

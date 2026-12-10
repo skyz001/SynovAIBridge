@@ -60,14 +60,14 @@ function copyCodesTable(btn){
 
 <section class="panel panel-flush">
   <div class="panel-bar">
-    <span class="muted small">Assign each student's group here (or leave blank to use the class default <strong>{{ panel.current_group }}</strong>). SynovAI itself resolves a student's SynovAI group by email on <strong>platform.synovai.net</strong>; SynovAIBridge cross-checks that the two match before dispatching a run.</span>
+    <span class="muted small">All rostered access-code students and submitters. SynovAI enrollment is managed on <strong>platform.synovai.net</strong>.</span>
     <span class="mono small muted">{{ students|length }} STUDENT{{ '' if students|length == 1 else 'S' }} · {{ code_count }} ACTIVE CODE{{ '' if code_count == 1 else 'S' }}</span>
   </div>
   <div class="scroll">
     <table class="list">
       <thead>
         <tr>
-          <th>Student &amp; group</th>
+          <th>Student</th>
           <th>Access code</th>
           <th>Runs</th>
           <th class="actions-head">Actions</th>
@@ -79,12 +79,16 @@ function copyCodesTable(btn){
         <td>
           <a href="/admin/submissions?student={{ s.sso_email | urlencode }}">{{ s.sso_email }}</a>
           <div class="cell-sub">{{ ('Active ' + ((s.last_activity or '')[:16] | replace('T',' '))) if s.last_activity else 'No activity' }}</div>
-          <form method="post" action="/admin/students/group" class="group-form">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <input type="hidden" name="email" value="{{ s.sso_email }}">
-            <input type="text" name="group" value="{{ s.assigned_group or '' }}" maxlength="60" placeholder="Default: {{ panel.current_group }}" aria-label="Group for {{ s.sso_email }}">
-            <button class="btn-sm">Save</button>
-          </form>
+          <details class="group-edit">
+            <summary>Group: {{ s.assigned_group or panel.current_group }} (edit)</summary>
+            <form method="post" action="/admin/students/group" class="group-form">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="email" value="{{ s.sso_email }}">
+              <label class="group-form-label" for="grp-{{ loop.index }}">Group</label>
+              <input id="grp-{{ loop.index }}" type="text" name="group" value="{{ s.assigned_group or '' }}" maxlength="60" placeholder="Default: {{ panel.current_group }}">
+              <button class="btn-sm">Save</button>
+            </form>
+          </details>
         </td>
         <td class="nowrap">
           {% if s.has_code %}
@@ -145,13 +149,16 @@ function copyCodesTable(btn){
   <form method="post" action="/admin/codes/generate">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <div class="field">
-      <label class="field-label" for="roster-group">Assign to group (optional)</label>
-      <input id="roster-group" class="input-sm" type="text" name="group" maxlength="60" placeholder="Default: {{ panel.current_group }}">
-    </div>
-    <div class="field">
       <label class="field-label" for="roster-emails">Student emails</label>
       <textarea id="roster-emails" class="roster" name="emails" required placeholder="jdoe@huntington.edu&#10;asmith@huntington.edu"></textarea>
     </div>
+    <details class="mb-4">
+      <summary>Optional: assign to a specific group (default: {{ panel.current_group }})</summary>
+      <div class="field mt-2">
+        <label class="field-label" for="roster-group">Group name</label>
+        <input id="roster-group" class="input-sm" type="text" name="group" maxlength="60" placeholder="Default: {{ panel.current_group }}">
+      </div>
+    </details>
     <button>Generate access codes</button>
   </form>
 </section>

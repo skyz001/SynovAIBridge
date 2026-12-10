@@ -1,10 +1,11 @@
-<aside class="rail" aria-label="Instructor console navigation">
-  <div class="rail-head">
+<aside class="rail" id="admin-rail" aria-label="Instructor console navigation">
+  <button type="button" class="rail-toggle" id="rail-toggle" onclick="toggleRailPin()" title="Pin or unpin sidebar" aria-label="Pin or unpin sidebar" aria-pressed="false">
     <svg class="rail-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
       <path d="M2.5 4.25h11M2.5 8h11M2.5 11.75h11"/>
     </svg>
     <span class="rail-title">CONSOLE</span>
-  </div>
+    <span class="rail-pin-tag" id="rail-pin-tag">PIN</span>
+  </button>
   <nav class="rail-nav">
     <a href="/admin" title="Overview" class="{% if page == 'dash' %}on{% endif %}"><span class="rail-idx">01</span><span class="rail-label">Overview</span></a>
     <a href="/admin/submissions" title="Submissions" class="{% if page == 'subs' %}on{% endif %}"><span class="rail-idx">02</span><span class="rail-label">Submissions</span></a>
@@ -25,3 +26,22 @@
     <div class="rail-kv"><span>SYNOVAI</span><strong class="{{ 'status-closed' if panel.synovai_paused == '1' else 'status-open' }}">{{ 'PAUSED' if panel.synovai_paused == '1' else 'ACTIVE' }}</strong></div>
   </div>
 </aside>
+<script>
+(function(){
+  var frame = document.querySelector(".admin-frame");
+  var btn = document.getElementById("rail-toggle");
+  var tag = document.getElementById("rail-pin-tag");
+  function apply(pinned){
+    if(!frame) return;
+    frame.classList.toggle("rail-pinned", pinned);
+    if(btn) btn.setAttribute("aria-pressed", pinned ? "true" : "false");
+    if(tag) tag.textContent = pinned ? "PINNED" : "PIN";
+  }
+  try { apply(localStorage.getItem("synovai_rail_pinned") === "1"); } catch(e) {}
+  window.toggleRailPin = function(){
+    var next = !(frame && frame.classList.contains("rail-pinned"));
+    apply(next);
+    try { localStorage.setItem("synovai_rail_pinned", next ? "1" : "0"); } catch(e) {}
+  };
+})();
+</script>
