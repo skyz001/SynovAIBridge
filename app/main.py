@@ -36,6 +36,19 @@ TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
 TEMPLATES.env.filters["chemname"] = lambda smi: explain.name_of(smi or "") or explain.formula_of(smi or "")
 TEMPLATES.env.filters["molview_url"] = lambda smi: "https://molview.org/?smiles=" + quote(smi or "", safe="")
 
+
+def _asset_version() -> str:
+    h = hashlib.sha256()
+    sdir = Path(__file__).parent / "static"
+    for name in ("tokens.css", "console.css", "brand-icon.svg", "brand-icon-topbar.svg"):
+        p = sdir / name
+        if p.exists():
+            h.update(p.read_bytes())
+    return h.hexdigest()[:10]
+
+
+ASSET_V = _asset_version()
+
 STATUS_LABELS = {
     "draft": "Not submitted yet",
     "submitting": "Sending to SynovAI…",
@@ -126,6 +139,7 @@ def create_app(settings: Optional[Settings] = None, *, mock_backend: Optional[Mo
                    has_read_key=bool(bridge.read_key()))
         ctx.update(request=request, email=auth.current_email(request), settings=settings,
                    is_instructor=auth.is_instructor(request), labels=STATUS_LABELS,
+                   asset_v=ASSET_V,
                    csrf=auth.csrf_token(request) if auth.current_email(request) else "")
         return TEMPLATES.TemplateResponse(request, name, ctx, status_code=status_code)
 

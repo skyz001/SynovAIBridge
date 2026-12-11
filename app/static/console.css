@@ -1383,8 +1383,8 @@ th.actions-head {
 .enroll-badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 2px 9px;
+  gap: 8px;
+  padding: 3px 10px;
   border-radius: var(--radius-xs);
   border: 1px solid var(--border-hairline);
   font-family: var(--font-mono);
@@ -1392,6 +1392,12 @@ th.actions-head {
   font-weight: 500;
   line-height: 1.45;
   white-space: nowrap;
+  transition: border-color var(--dur-fast) var(--ease-detent);
+}
+
+.enroll-tip:hover .enroll-badge,
+.enroll-tip:focus-visible .enroll-badge {
+  border-color: currentColor;
 }
 
 .enroll-badge.ok {
@@ -2349,7 +2355,7 @@ table.rtable th {
   flex-direction: column;
   justify-content: space-between;
   gap: var(--space-6);
-  padding: var(--space-7);
+  padding: var(--space-8);
   background: var(--surface-panel);
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-sm);
@@ -2361,7 +2367,7 @@ table.rtable th {
               transform var(--dur-fast) var(--ease-detent);
 }
 
-.choose-card:hover {
+a.choose-card:hover {
   border-color: var(--accent);
   background: var(--surface-hover);
   color: var(--ink-primary);

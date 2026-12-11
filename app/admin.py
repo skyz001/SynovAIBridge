@@ -1093,7 +1093,7 @@ def add_routes(app: FastAPI, *, store: Store, bridge: Bridge, settings, render: 
                 skipped += 1
                 continue
             try:
-                data = await client.get_projects(em, max_wait=0, source="admin_check_all", actor=em)
+                data = await client.get_projects(em, max_wait=0, source="admin_check_all")
             except SynovAIError as exc:
                 if exc.code == "student_not_enrolled":
                     not_enrolled += 1
